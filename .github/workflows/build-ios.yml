@@ -37,7 +37,7 @@ jobs:
           app=DerivedData/Build/Products/Release-iphoneos/PvZSaveEditor.app
           test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
           test "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = 26.0
-          lipo -verify_arch arm64 "$app/PvZSaveEditor"
+          lipo "$app/PvZSaveEditor" -verify_arch arm64
           for lang in en zh-Hans; do
             plutil -lint "$app/$lang.lproj/Localizable.strings"
           done
