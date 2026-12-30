@@ -20,6 +20,10 @@ jobs:
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           echo "iPhoneOS $sdk"
           test "${sdk%%.*}" = 26
+      - name: Check local file replacement and conflict recovery
+        run: |
+          xcrun swiftc -swift-version 6 App/Services/Disk.swift Tools/CheckSaveTransaction.swift -o "$RUNNER_TEMP/check-save"
+          "$RUNNER_TEMP/check-save"
       - name: Generate project
         run: |
           brew install xcodegen

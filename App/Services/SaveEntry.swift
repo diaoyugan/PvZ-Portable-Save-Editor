@@ -1,0 +1,98 @@
+import Foundation
+import SaveCore
+
+enum SaveName: Sendable {
+    case index, player(UInt32), level(UInt32, Int32)
+
+    init?(_ name: String) {
+        let lower = name.lowercased()
+        if lower == "users.dat" { self = .index }
+        else if let match = lower.wholeMatch(of: /user([0-9]+)\.dat/), let id = UInt32(match.1) {
+            self = .player(id)
+        } else if let match = lower.wholeMatch(of: /game([0-9]+)_([0-9]+)\.v4/),
+                  let id = UInt32(match.1), let mode = Int32(match.2) {
+            self = .level(id, mode)
+        } else { return nil }
+    }
+
+    func check(_ save: SaveFile) throws {
+        switch (self, save) {
+        case (.index, .index), (.player, .player), (.level, .level): return
+        default: throw SaveError.invalid("name")
+        }
+    }
+}
+
+struct SaveEntry: Identifiable, Sendable {
+    let url: URL
+    let folder: URL?
+    let save: SaveFile
+    var id: URL { url }
+    var page: Page { if case .level = save { .levels } else { .players } }
+    var name: SaveName? { SaveName(url.lastPathComponent) }
+    var playerID: UInt32? {
+        switch name {
+        case .player(let id), .level(let id, _): id
+        default: nil
+        }
+    }
+
+    var modeName: String {
+        guard case .level(_, let mode) = name else { return url.lastPathComponent }
+        let key = "mode.\(mode)"
+        return Bundle.main.localizedString(forKey: key, value: String(localized: "modeNumber \(mode)"), table: nil)
+    }
+
+    var amount: UInt64? {
+        switch save {
+        case .player(let player): return player.displayedCoins
+        case .level(let level):
+            guard let value = try? level.sun, value >= 0,
+                  let board = try? level.body(.board),
+                  board.board.first(where: { $0.id == BoardKey.sunMoney.rawValue })?.range.count == 4
+            else { return nil }
+            return UInt64(value)
+        case .index: return nil
+        }
+    }
+
+    func changing(_ value: UInt64) throws -> SaveEntry {
+        let result: SaveFile
+        switch save {
+        case .player(var player):
+            try player.setDisplayedCoins(value)
+            result = .player(player)
+        case .level(var level):
+            guard let sun = Int32(exactly: value) else { throw SaveError.outOfRange("sun") }
+            try level.setSun(sun)
+            result = .level(level)
+        case .index: throw SaveError.invalid("index")
+        }
+        return SaveEntry(url: url, folder: folder, save: result)
+    }
+
+    func subtitle(player: String) -> String {
+        switch save {
+        case .player(let p):
+            return String(localized: "wallet \(p.displayedCoins.formatted()) · \(p.level)")
+        case .level:
+            guard let amount else { return player }
+            return String(localized: "owner \(player) · \(amount.formatted())")
+        case .index: return ""
+        }
+    }
+}
+
+func explanation(_ error: Error) -> String {
+    switch error {
+    case SaveError.checksum: return String(localized: "badCRC")
+    case SaveError.unsupportedVersion(let version): return String(localized: "unsupported \(version)")
+    case SaveError.limit: return String(localized: "tooLarge")
+    case is SaveError: return String(localized: "invalid")
+    case Disk.Failure.changed: return String(localized: "conflict")
+    case Disk.Failure.exportOnly: return String(localized: "exportOnly")
+    case Disk.Failure.recovered: return String(localized: "recovered")
+    case Disk.Failure.recoveryRequired: return String(localized: "recoveryRequired")
+    default: return error.localizedDescription
+    }
+}

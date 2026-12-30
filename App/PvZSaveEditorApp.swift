@@ -4,7 +4,7 @@ import SwiftUI
 struct PvZSaveEditorApp: App {
     var body: some Scene {
         WindowGroup {
-            FileAccessView()
+            LibraryView()
         }
     }
 }

@@ -2,8 +2,14 @@ import Foundation
 import SaveCore
 
 enum FileAccess {
-    static func inspect(_ url: URL, folder: URL? = nil) async throws -> FileProbe {
-        try await read(url, scope: folder ?? url) { try FileProbe(url: $0) }
+    static func load(_ url: URL, folder: URL?) async throws -> SaveFile {
+        try await read(url, scope: folder ?? url) { try SaveFile(Disk.read($0)) }
+    }
+
+    static func bookmark(_ url: URL) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     static func saves(in folder: URL) async throws -> [URL] {
@@ -12,11 +18,12 @@ enum FileAccess {
             let entries = try FileManager.default.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles
             )
-            return try entries.filter { entry in
-                guard ["dat", "v4"].contains(entry.pathExtension.lowercased()) else { return false }
+            let saves = try entries.filter { entry in
+                guard SaveName(entry.lastPathComponent) != nil else { return false }
                 let values = try entry.resourceValues(forKeys: keys)
                 return values.isRegularFile == true && values.isSymbolicLink == false
             }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            return saves.map { folder.appendingPathComponent($0.lastPathComponent) }
         }
     }
 
