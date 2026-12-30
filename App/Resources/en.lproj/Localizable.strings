@@ -1,6 +1,8 @@
 "title" = "Save access";
 "readOnly" = "Read-only check";
-"instructions" = "In Files, open On My iPhone, find PvZ Portable, then choose a file from userdata.";
+"instructions" = "Tap Choose Folder, find PvZ Portable under On My iPhone, enter userdata and tap Open. Then select a save here.";
+"chooseFolder" = "Choose Folder";
+"empty" = "No .dat or .v4 files found. Check that you opened the userdata folder.";
 "fallback" = "If the folder is unavailable, copy a save to a folder you can access using Files or Finder, then select the copy.";
 "reading" = "Checking access…";
 "filename" = "File name";
@@ -8,5 +10,5 @@
 "success" = "File opened";
 "scope" = "This checks file access only. The save format and contents haven’t been validated.";
 "choose" = "Choose a file";
-"error" = "Couldn’t open file";
+"error" = "Couldn’t read file or folder";
 "dismiss" = "OK";

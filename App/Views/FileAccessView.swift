@@ -4,6 +4,9 @@ import SaveCore
 
 struct FileAccessView: View {
     @State private var choosing = false
+    @State private var choosingFolder = false
+    @State private var folder: URL?
+    @State private var files: [URL] = []
     @State private var checking = false
     @State private var probe: FileProbe?
     @State private var failure: String?
@@ -29,27 +32,52 @@ struct FileAccessView: View {
                         Text("scope")
                     }
                 }
+                if let folder {
+                    Section {
+                        if files.isEmpty {
+                            Text("empty").foregroundStyle(.secondary)
+                        }
+                        ForEach(files, id: \.self) { file in
+                            Button {
+                                inspect(.success(file), in: folder)
+                            } label: {
+                                Label {
+                                    Text(verbatim: file.lastPathComponent)
+                                } icon: {
+                                    Image(systemName: "doc")
+                                }
+                            }
+                            .disabled(checking)
+                        }
+                    } header: {
+                        Text(verbatim: folder.lastPathComponent)
+                    }
+                }
             }
             .navigationTitle("title")
             .safeAreaInset(edge: .bottom) {
-                Button {
-                    choosing = true
-                } label: {
-                    Label("choose", systemImage: "folder")
-                        .padding(.horizontal)
+                GlassEffectContainer {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { actions }
+                        VStack { actions }
+                    }
                 }
-                .buttonStyle(.glassProminent)
                 .controlSize(.large)
                 .disabled(checking)
                 .padding()
             }
-            .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { selection in
+            .fileImporter(isPresented: $choosing, allowedContentTypes: [.item]) { selection in
+                inspect(selection)
+            }
+            .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { selection in
                 Task { @MainActor in
                     checking = true
                     probe = nil
                     defer { checking = false }
                     do {
-                        probe = try await FileAccess.inspect(selection.get())
+                        let directory = try selection.get()
+                        files = try await FileAccess.saves(in: directory)
+                        folder = directory
                     } catch {
                         failure = error.localizedDescription
                     }
@@ -62,6 +90,30 @@ struct FileAccessView: View {
                 Button("dismiss", role: .cancel) {}
             } message: {
                 Text(verbatim: failure ?? "")
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button { choosingFolder = true } label: {
+            Label("chooseFolder", systemImage: "folder")
+        }
+        .buttonStyle(.glassProminent)
+        Button { choosing = true } label: {
+            Label("choose", systemImage: "doc")
+        }
+        .buttonStyle(.glass)
+    }
+
+    private func inspect(_ selection: Result<URL, Error>, in directory: URL? = nil) {
+        Task { @MainActor in
+            checking = true
+            probe = nil
+            defer { checking = false }
+            do {
+                probe = try await FileAccess.inspect(selection.get(), folder: directory)
+            } catch {
+                failure = error.localizedDescription
             }
         }
     }
