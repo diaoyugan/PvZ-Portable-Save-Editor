@@ -1,0 +1,158 @@
+import Foundation
+import Testing
+@testable import SaveCore
+
+private let samples = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("Samples/0.3.2")
+private let present = FileManager.default.fileExists(atPath: samples.path)
+private let names = ["users.dat", "user1.dat", "game1_1.v4", "game1_26.v4", "game1_70.v4"]
+
+private func check(_ passed: Bool, _ context: String) throws {
+    guard passed else { throw SaveError.invalid(context) }
+}
+
+// Only Tools/compare.py requests copies, inside a temporary private directory.
+private func output(_ data: Data, _ name: String) throws {
+    guard let path = ProcessInfo.processInfo.environment["SAVECORE_COMPARISON"] else { return }
+    let url = URL(fileURLWithPath: path).appendingPathComponent(name)
+    try data.write(to: url, options: .withoutOverwriting)
+}
+
+@Test(.enabled(if: present, "Private fixtures not installed"), arguments: names)
+func realRoundTrip(_ name: String) throws {
+    let source = try Data(contentsOf: samples.appendingPathComponent(name))
+    let save = try SaveFile(source)
+    try check(save.serialized() == source, "round trip")
+    try check(SaveFile(json: save.exportJSON()).serialized() == source, "JSON round trip")
+    #expect(throws: SaveError.self) { try SaveFile(source.dropLast()) }
+    switch save {
+    case .index(let index):
+        try check(index.entries.contains { $0.id == 1 }, "index link")
+        try output(index.serialized(), name)
+    case .player(var player):
+        try output(player.decodedBytes(), "decoded-" + name)
+        let target: UInt32 = player.rawCoins == 12345 ? 12346 : 12345
+        try player.setRawCoins(target)
+        var expected = source
+        try expected.writeLE(target, at: 8)
+        try check(expected != source && player.serialized() == expected, "coin diff")
+        try check(PlayerSave(expected).rawCoins == target, "coin reload")
+        try output(player.serialized(), name)
+    case .level(var level):
+        try check(level.chunks.count == 20, "chunk count")
+        let board = try #require(try level.body(.board))
+        try check(board.board.count == 103, "board count")
+        let field = try #require(try board.board.unique(30))
+        let target: Int32 = try level.sun == 987 ? 988 : 987
+        var expected = source
+        try expected.writeLE(target, at: field.range.lowerBound)
+        let crc = CRC32.checksum(expected[24..<(24 + level.payloadSize)])
+        try expected.writeLE(crc, at: 20)
+        try output(try level.comparisonData(), "decoded-" + name)
+        try level.setSun(target)
+        try check(expected != source && level.serialized() == expected, "sun diff")
+        try check(LevelSave(expected).sun == target, "sun reload")
+        try output(level.serialized(), name)
+        let suffix = Data([0xDE, 0xAD, 0xBE, 0xEF])
+        var extended = try LevelSave(source + suffix)
+        try extended.setSun(target)
+        try check(extended.serialized() == expected + suffix, "suffix after edit")
+        try output(extended.serialized(), "extended-" + name)
+        for kind in [ChunkKind.plants, .zombies] {
+            for record in try level.body(kind)?.objects ?? [] where record.isActive {
+                _ = try #require(try record.actor())
+            }
+        }
+        let kind: ChunkKind = name == "game1_26.v4" ? .zombies : .plants
+        let records = try #require(try level.body(kind)).objects
+        let record = try #require(records.first(where: { $0.isActive }))
+        let actor = try #require(try record.actor())
+        let newHealth: Int32 = actor.health == 1 ? 2 : 1
+        try level.setHealth(newHealth, kind: kind, id: actor.id)
+        let tail = try #require(try record.fields.unique(100))
+        try expected.writeLE(newHealth, at: tail.range.lowerBound + (kind == .plants ? 28 : 153))
+        try expected.writeLE(CRC32.checksum(expected[24..<(24 + level.payloadSize)]), at: 20)
+        try check(level.serialized() == expected, "actor diff")
+        try output(level.serialized(), "actor-" + name)
+    }
+}
+
+// Encode the interpreted Swift values independently of SaveFile.serialized().
+// Avoid printing names, personal progress or save content in test failures.
+private extension PlayerSave {
+    func decodedBytes() -> Data {
+        var d = word(12) + word(level) + word(rawCoins) + word(completedAdventures)
+        for value in challenges + purchases { d.appendLE(value) }
+        for key in PlayerStat.allCases { d.appendLE(self[key]) }
+        d.appendLE(UInt32(plants.count))
+        for p in plants {
+            for v in [p.seed.rawValue, p.garden.rawValue, p.x, p.y, p.facing.rawValue] { d.appendLE(v) }
+            d.appendLE(p.padding1)
+            d.appendLE(p.lastWatered)
+            for v in [p.variation.rawValue, p.age.rawValue, p.timesFed, p.feedingsPerGrow, p.need.rawValue] {
+                d.appendLE(v)
+            }
+            d.appendLE(p.padding2)
+            for v in [p.lastNeedFulfilled, p.lastFertilized, p.lastChocolate, p.futureAttribute] { d.appendLE(v) }
+        }
+        for v in achievements { d.appendLE(v) }
+        if let avatar {
+            d.append(avatar.accepted)
+            d.appendLE(UInt32(avatar.heads.count))
+            for head in avatar.heads { d.append(head) }
+            d.append(avatar.miniGameFlags)
+            d.append(avatar.createdBefore)
+        }
+        d.append(trailing)
+        return d
+    }
+}
+
+private extension FieldValue {
+    var comparable: Data {
+        var d = Data()
+        switch self {
+        case .signed(let v): d.appendLE(v)
+        case .unsigned(let v): d.appendLE(v)
+        case .wide(let v): d.appendLE(v)
+        case .float(let v): d.appendLE(v.bitPattern)
+        case .flag(let v): d.append(v ? 1 : 0)
+        case .integers(let values): for v in values { d.appendLE(v) }
+        case .ids(let values): for v in values { d.appendLE(v) }
+        case .bytes(let bytes): d.append(bytes)
+        }
+        return d
+    }
+}
+
+private extension LevelSave {
+    func comparisonData() throws -> Data {
+        var result = [String: Data]()
+        for key in BoardKey.allCases {
+            let decoded = try #require(try value(key))
+            result["board/\(key.rawValue)"] = decoded.comparable
+        }
+        for kind in ChunkKind.allCases where [2,3,4,5,6,7,14,15,17,18,19,20].contains(kind.rawValue) {
+            let body = try #require(try body(kind))
+            if let pool = body.pool {
+                var data = Data()
+                for v in [pool.freeHead, pool.highWater, pool.activeCount, pool.nextKey, pool.capacity] {
+                    data.appendLE(v)
+                }
+                for record in body.objects { data.appendLE(try #require(record.id)) }
+                result["pool/\(kind.rawValue)"] = data
+            }
+            for (i, record) in body.objects.filter(\.isActive).enumerated() {
+                let values = try record.attributes()
+                let layouts = (kind.hasBase ? Layouts.gameObject : []) + kind.tailLayout
+                for (j, member) in layouts.enumerated() {
+                    let field = try #require(values[member.name])
+                    result["\(kind.rawValue)/\(i)/\(j)"] = field.comparable
+                }
+            }
+        }
+        return try JSONEncoder().encode(result)
+    }
+}

@@ -1,0 +1,120 @@
+"""Local differential check. Run python Tools/compare.py with the private fixtures installed."""
+import base64
+import json
+import os
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLES = ROOT / "Samples" / "0.3.2"
+UPSTREAM = ROOT / "PvZ-Portable"
+
+
+def require(ok, label):
+    if not ok:
+        raise ValueError(f"Comparison failed: {label}")
+
+
+def converter(name, revision):
+    path = f"scripts/pvzp-{name}-converter.py"
+    expected = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=UPSTREAM)
+    actual = (UPSTREAM / path).read_bytes()
+    require(expected.replace(b"\r\n", b"\n") == actual.replace(b"\r\n", b"\n"), path)
+    return runpy.run_path(str(UPSTREAM / path))
+
+
+def level_values(v, doc):
+    # Compare each decoded value in its native width, including float bit
+    # patterns and enum numbers. Do not compare YAML display strings.
+    result = {}
+    sections = doc["sections"]
+    board = v["write_board"](sections["board"], "board", [])
+    for number, value in v["parse_tlv_fields"](board).items():
+        result[f"board/{number}"] = value
+    for chunk, (key, kind) in v["CHUNK_SECTIONS"].items():
+        if kind == "board":
+            continue
+        number = v["CHUNK_IDS"][chunk]
+        hoist = False
+        if kind == "array":
+            schema, base, hoist = v["OBJECT_ARRAYS"][key]
+            pool = doc["arrays_internal"][key]
+            ids = pool["slot_ids"]
+            result[f"pool/{number}"] = struct.pack(
+                f"<{5 + len(ids)}I", pool["free_list_head"], len(ids),
+                pool["size"], pool["next_key"], pool["max_size"], *ids)
+            records = sections[key]
+        elif kind == "packets":
+            schema, base = v["SEED_PACKET_SCHEMA"], True
+            records = sections[key]
+        else:
+            schema, base = v["SINGLETON_CHUNKS"][key]
+            records = [sections[key]]
+        for index, record in enumerate(records):
+            values = v["merge_tiers"](record)
+            parts = []
+            if base:
+                obj = dict(values["gameobject"])
+                if hoist:
+                    obj["row"] = values["row"]
+                for field in ("x", "y", "width", "height", "visible", "row", "render_order"):
+                    parts.append(struct.pack("<?" if field == "visible" else "<i", obj[field]))
+            for field, fmt, arg, _, _ in schema:
+                writer = v["BinaryWriter"]()
+                v["write_schema_field"](fmt, arg, values[field], writer, field)
+                parts.append(writer.get_bytes())
+            for offset, part in enumerate(parts):
+                result[f"{number}/{index}/{offset}"] = part
+    return result
+
+
+def compare(directory):
+    lock = dict(line.split("=", 1) for line in (ROOT / "Tools/upstream.lock").read_text().splitlines())
+    user = converter("user", lock["user_converter_revision"])
+    v4 = converter("v4", lock["revision"])
+    index = user["parse_index"]((SAMPLES / "users.dat").read_bytes())
+    require(user["write_index"](index) == (directory / "users.dat").read_bytes(), "index")
+    original = user["parse_details"]((SAMPLES / "user1.dat").read_bytes())
+    require(user["write_details"](original) == (directory / "decoded-user1.dat").read_bytes(), "profile")
+    original["values"]["coins"] = 12346 if original["values"]["coins"] == 12345 else 12345
+    edited = (directory / "user1.dat").read_bytes()
+    require(user["parse_details"](edited) == original, "coin reload")
+    require(user["write_details"](original) == edited, "coin bytes")
+    print("Index, profile and coin edit OK")
+    for mode in (1, 26, 70):
+        name = f"game1_{mode}.v4"
+        doc = v4["parse_save_file"]((SAMPLES / name).read_bytes())
+        expected = level_values(v4, doc)
+        actual = json.loads((directory / ("decoded-" + name)).read_bytes())
+        require(expected.keys() == actual.keys(), f"{name} field set")
+        for key, data in expected.items():
+            require(data == base64.b64decode(actual[key]), f"{name} {key}")
+        board = doc["sections"]["board"]
+        board["sun_money"] = 988 if board["sun_money"] == 987 else 987
+        edited = (directory / name).read_bytes()
+        require(v4["parse_save_file"](edited)["sections"]["board"]["sun_money"] == board["sun_money"],
+                f"{name} sun reload")
+        require(v4["write_save_file"](doc, []) == edited, f"{name} sun bytes")
+        extended = (directory / ("extended-" + name)).read_bytes()
+        require(extended == edited + bytes.fromhex("deadbeef"), "Swift suffix")
+        require(v4["write_save_file"](v4["parse_save_file"](extended), []) == edited,
+                "Python suffix behavior changed")
+        group, key = ("zombies", "body_health") if mode == 26 else ("plants", "plant_health")
+        actor = doc["sections"][group][0]
+        fields = actor if key in actor else actor["advanced"]
+        fields[key] = 2 if fields[key] == 1 else 1
+        actor_bytes = (directory / ("actor-" + name)).read_bytes()
+        loaded = v4["parse_save_file"](actor_bytes)["sections"][group][0]
+        require(v4["merge_tiers"](loaded)[key] == fields[key], "health reload")
+        require(v4["write_save_file"](doc, []) == actor_bytes, "health bytes")
+        print(f"{name}: {len(expected)} decoded values/groups, sun, health and suffix OK")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir=SAMPLES) as temp:
+        subprocess.run(["swift", "test", "--filter", "realRoundTrip"], check=True,
+                       cwd=ROOT / "SaveCore", env={**os.environ, "SAVECORE_COMPARISON": temp})
+        compare(Path(temp))

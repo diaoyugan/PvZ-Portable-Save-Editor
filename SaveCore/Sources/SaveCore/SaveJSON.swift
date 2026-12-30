@@ -1,0 +1,132 @@
+import Foundation
+
+// A versioned, lossless snapshot plus an explicit whitelist of edits.
+// Data uses Codable's base64 representation. Numeric strings never pass
+// through a JSON floating-point number, including timestamps and game IDs.
+private struct Snapshot: Codable {
+    let schema: String
+    let original: Data
+    let originalCRC: String
+    let readOnly: [String: String]
+    let editable: [String: String]
+
+    init(_ file: SaveFile) throws {
+        schema = "SaveCore/1"
+        original = file.serialized()
+        originalCRC = String(CRC32.checksum(original))
+        var info = [String: String]()
+        var edits = [String: String]()
+        switch file {
+        case .index(let index):
+            info["format"] = "index/14"
+            for (i, entry) in index.entries.enumerated() {
+                info["profiles.\(i).id"] = String(entry.id)
+                info["profiles.\(i).nameBytes"] = entry.nameBytes.base64EncodedString()
+                info["profiles.\(i).useSequence"] = String(entry.useSequence)
+            }
+        case .player(let player):
+            info["format"] = "player/12"
+            info["level"] = String(player.level)
+            info["completedAdventures"] = String(player.completedAdventures)
+            info["rawCoins"] = String(player.rawCoins)
+            edits["displayedCoins"] = String(player.displayedCoins)
+            for key in PlayerStat.allCases { info["stats.\(key)"] = String(player[key]) }
+            for item in Consumable.allCases { edits["inventory.\(item)"] = String(player.quantity(item)) }
+            for (i, value) in player.purchases.enumerated() { info["purchases.\(i)"] = String(value) }
+            for (i, value) in player.challenges.enumerated() { info["challenges.\(i)"] = String(value) }
+            for (i, value) in player.achievements.enumerated() {
+                edits["achievements.\(i)"] = value == 0 ? "0" : "1"
+            }
+            for (i, plant) in player.plants.enumerated() {
+                let prefix = "plants.\(i)."
+                info[prefix + "seed"] = String(plant.seed.rawValue)
+                info[prefix + "garden"] = String(plant.garden.rawValue)
+                info[prefix + "lastWatered"] = String(plant.lastWatered)
+                info[prefix + "lastNeedFulfilled"] = String(plant.lastNeedFulfilled)
+                info[prefix + "lastFertilized"] = String(plant.lastFertilized)
+                info[prefix + "lastChocolate"] = String(plant.lastChocolate)
+                info[prefix + "futureAttribute"] = String(plant.futureAttribute)
+            }
+        case .level(let level):
+            info["format"] = "level/1"
+            // Preserve duplicate fields and their order even if edits are ambiguous.
+            for (i, chunk) in level.chunks.enumerated() where chunk.kind == .board {
+                for (j, body) in chunk.bodies.enumerated() {
+                    for (k, field) in body.board.enumerated() {
+                        guard let key = BoardKey(rawValue: field.id) else { continue }
+                        let path = "board.\(i).\(j).\(k).\(key)"
+                        switch try key.layout.decode(field) {
+                        case .signed(let v): info[path] = String(v)
+                        case .unsigned(let v): info[path] = String(v)
+                        case .wide(let v): info[path] = String(v)
+                        case .float(let v): info[path] = String(v.bitPattern)
+                        case .flag(let v): info[path] = v ? "1" : "0"
+                        default: info[path] = field.value.base64EncodedString()
+                        }
+                    }
+                }
+            }
+            if let board = try? level.body(.board),
+               let field = try? board.board.unique(BoardKey.sunMoney.rawValue),
+               field.range.count == 4, let sun = try level.sun {
+                edits["sun"] = String(sun)
+            }
+        }
+        readOnly = info
+        editable = edits
+    }
+
+    func validated() throws -> SaveFile {
+        guard schema == "SaveCore/1", original.count <= Limits.file,
+              originalCRC == String(CRC32.checksum(original)) else { throw SaveError.invalidJSON }
+        let file = try SaveFile(original)
+        let reference = try Snapshot(file)
+        guard reference.readOnly == readOnly, reference.editable.keys == editable.keys else {
+            throw SaveError.invalidJSON
+        }
+        let changes = editable.filter { reference.editable[$0.key] != $0.value }
+        switch file {
+        case .index: return file
+        case .player(var player):
+            if let value = changes["displayedCoins"] {
+                guard let amount = UInt64(value) else { throw SaveError.invalidJSON }
+                try player.setDisplayedCoins(amount)
+            }
+            for item in Consumable.allCases {
+                if let value = changes["inventory.\(item)"] {
+                    guard let count = UInt32(value) else { throw SaveError.invalidJSON }
+                    try player.setQuantity(count, of: item)
+                }
+            }
+            for i in player.achievements.indices {
+                if let value = changes["achievements.\(i)"] {
+                    guard let key = AchievementId(rawValue: Int32(i)), value == "0" || value == "1"
+                    else { throw SaveError.invalidJSON }
+                    try player.setAchievement(key, earned: value == "1")
+                }
+            }
+            return .player(player)
+        case .level(var level):
+            if let value = changes["sun"] {
+                guard let amount = Int32(value) else { throw SaveError.invalidJSON }
+                try level.setSun(amount)
+            }
+            return .level(level)
+        }
+    }
+}
+
+extension SaveFile {
+    public func exportJSON() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        let result = try encoder.encode(Snapshot(self))
+        guard result.count <= Limits.file * 3 else { throw SaveError.limit("JSON") }
+        return result
+    }
+
+    public init(json: Data) throws {
+        guard json.count <= Limits.file * 3 else { throw SaveError.limit("JSON") }
+        self = try JSONDecoder().decode(Snapshot.self, from: json).validated()
+    }
+}
