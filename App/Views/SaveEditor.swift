@@ -127,12 +127,12 @@ struct SaveEditor: View {
             }
             .fileExporter(isPresented: $exporting, document: document, contentType: jsonExport ? .json : .data,
                           defaultFilename: jsonExport ? source.url.lastPathComponent + ".json" :
-                            String(localized: "copyName \(source.url.lastPathComponent)")) { result in
+                            appText("copyName \(source.url.lastPathComponent)")) { result in
                 document = nil
                 switch result {
                 case .success:
                     success = true
-                    message = String(localized: "exported")
+                    message = appText("exported")
                 case .failure(let error):
                     success = false
                     message = explanation(error)
@@ -190,12 +190,12 @@ struct SaveEditor: View {
                 reset(to: updated)
                 success = true
                 message = updated.save.serialized() == draft.save.serialized()
-                    ? String(localized: "jsonSame") : String(localized: "jsonApplied")
+                    ? appText("jsonSame") : appText("jsonApplied")
             } catch {
                 success = false
                 switch error {
-                case SaveError.invalid("JSON source"): message = String(localized: "jsonMismatch")
-                case is SaveError, is DecodingError: message = String(localized: "jsonInvalid")
+                case SaveError.invalid("JSON source"): message = appText("jsonMismatch")
+                case is SaveError, is DecodingError: message = appText("jsonInvalid")
                 default: message = explanation(error)
                 }
             }
@@ -216,7 +216,7 @@ struct SaveEditor: View {
                     reset(to: draft)
                     onSave(draft)
                     success = true
-                    message = String(localized: "saved")
+                    message = appText("saved")
                 } else {
                     let output = json ? try await Task.detached { try draft.save.exportJSON() }.value : bytes
                     document = ExportDocument(output)
@@ -225,7 +225,7 @@ struct SaveEditor: View {
                 }
             } catch {
                 success = false
-                message = explanation(error) + (write ? "\n" + String(localized: "exportHint") : "")
+                message = explanation(error) + (write ? "\n" + appText("exportHint") : "")
             }
         }
     }
@@ -248,13 +248,13 @@ private struct LevelInfo: View {
             }
             if let background = value(.background) {
                 LabeledContent("background") {
-                    Text(verbatim: Bundle.main.localizedString(forKey: "background.\(background)",
+                    Text(verbatim: AppLanguage.current.bundle.localizedString(forKey: "background.\(background)",
                           value: String(background), table: nil))
                 }
             }
             if case .integers(let rows) = try? level.value(.plantRow) {
                 let names = rows.map { row in
-                    Bundle.main.localizedString(forKey: "row.\(row)", value: String(row), table: nil)
+                    AppLanguage.current.bundle.localizedString(forKey: "row.\(row)", value: String(row), table: nil)
                 }
                 LabeledContent("terrain") {
                     Text(verbatim: names.joined(separator: " · ")).multilineTextAlignment(.trailing)

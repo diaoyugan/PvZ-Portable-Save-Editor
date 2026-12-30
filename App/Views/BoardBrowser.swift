@@ -144,7 +144,7 @@ struct BoardBrowser: View {
             Button { selection = item } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Label(item.name, systemImage: item.kind == .plants ? "leaf.fill" : "figure.walk")
-                    Text(verbatim: String(localized: "rowColumn") + " " + item.position +
+                    Text(verbatim: appText("rowColumn") + " " + item.position +
                          "   ♥ \(item.actor.health) / \(item.actor.maximum)")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }

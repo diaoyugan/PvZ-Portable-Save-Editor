@@ -40,7 +40,7 @@ struct SaveEntry: Identifiable, Sendable {
     var modeName: String {
         guard case .level(_, let mode) = name else { return url.lastPathComponent }
         let key = "mode.\(mode)"
-        return Bundle.main.localizedString(forKey: key, value: String(localized: "modeNumber \(mode)"), table: nil)
+        return AppLanguage.current.bundle.localizedString(forKey: key, value: appText("modeNumber \(mode)"), table: nil)
     }
 
     var amount: UInt64? {
@@ -74,10 +74,10 @@ struct SaveEntry: Identifiable, Sendable {
     func subtitle(player: String) -> String {
         switch save {
         case .player(let p):
-            return String(localized: "wallet \(p.displayedCoins.formatted()) · \(p.level)")
+            return appText("wallet \(p.displayedCoins.formatted()) · \(p.level)")
         case .level:
             guard let amount else { return player }
-            return String(localized: "owner \(player) · \(amount.formatted())")
+            return appText("owner \(player) · \(amount.formatted())")
         case .index: return ""
         }
     }
@@ -85,14 +85,17 @@ struct SaveEntry: Identifiable, Sendable {
 
 func explanation(_ error: Error) -> String {
     switch error {
-    case SaveError.checksum: return String(localized: "badCRC")
-    case SaveError.unsupportedVersion(let version): return String(localized: "unsupported \(version)")
-    case SaveError.limit: return String(localized: "tooLarge")
-    case is SaveError: return String(localized: "invalid")
-    case Disk.Failure.changed: return String(localized: "conflict")
-    case Disk.Failure.exportOnly: return String(localized: "exportOnly")
-    case Disk.Failure.recovered: return String(localized: "recovered")
-    case Disk.Failure.recoveryRequired: return String(localized: "recoveryRequired")
+    case SaveError.checksum: return appText("badCRC")
+    case SaveError.truncated: return appText("truncated")
+    case SaveError.ambiguous: return appText("ambiguous")
+    case SaveError.invalid("legacy level"): return appText("legacy")
+    case SaveError.unsupportedVersion(let version): return appText("unsupported \(version)")
+    case SaveError.limit: return appText("tooLarge")
+    case is SaveError: return appText("invalid")
+    case Disk.Failure.changed: return appText("conflict")
+    case Disk.Failure.exportOnly: return appText("exportOnly")
+    case Disk.Failure.recovered: return appText("recovered")
+    case Disk.Failure.recoveryRequired: return appText("recoveryRequired")
     default: return error.localizedDescription
     }
 }

@@ -22,7 +22,15 @@
 "about" = "About";
 "version" = "App version";
 "supported" = "Game versions";
-"compatibility" = "0.3.2 tested with real saves. Source checked for 0.3.3. Coins and sun loaded successfully on device. Health edits still need in-game verification.";
+"compatibility" = "0.3.2 verified with real saves and in-game loading. 0.3.3 checked against source only.";
+"language" = "App language";
+"automatic" = "System default";
+"english" = "English";
+"chinese" = "简体中文";
+"languageHint" = "Only the editor interface changes. The game, system file picker and save contents are unaffected.";
+"truncated" = "The save is incomplete or a record exceeds the available data.";
+"ambiguous" = "Duplicate blocks or fields make the target ambiguous.";
+"legacy" = "Legacy level saves are unsupported. Choose a Portable V4 file.";
 "credits" = "Editor licensed under GNU GPL v3. Save layouts and enums reference PvZ-Portable by Zhou Qiankang (LGPL-3.0-or-later).";
 "upstream" = "View PvZ-Portable on GitHub";
 "none" = "Not selected";

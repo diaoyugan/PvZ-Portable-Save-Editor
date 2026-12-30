@@ -38,7 +38,21 @@ struct CheckSaveTransaction {
         try expect(file, newer)
         let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         precondition(files == ["fixture.dat"])
-        print("Atomic exchange, stale input, unsupported swap and rollback passed.")
+        var swaps = 0
+        do {
+            try Disk.replace(file, original: newer, updated: edited) { left, right in
+                swaps += 1
+                try (swaps == 1 ? original : newer).write(to: right)
+                try Disk.exchange(left, right)
+            }
+            fatalError("Discarded a concurrent write during rollback")
+        } catch Disk.Failure.recoveryRequired {}
+        try expect(file, original)
+        let remaining = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "tmp" }
+        precondition(remaining.count == 1)
+        try expect(remaining[0], newer)
+        print("Atomic exchange, stale input, unsupported swap, rollback and second concurrent write passed.")
     }
 
     static func expect(_ file: URL, _ data: Data) throws {

@@ -6,6 +6,7 @@ enum Page: Hashable {
 }
 
 struct LibraryView: View {
+    @AppStorage(AppLanguage.key) private var language = AppLanguage.system
     @State private var library = SaveLibrary()
     @State private var picker = false
     @State private var directory = true
@@ -44,6 +45,8 @@ struct LibraryView: View {
         } message: {
             Text(verbatim: library.message ?? "")
         }
+        .id(language.rawValue)
+        .environment(\.locale, language.locale)
         .task { await library.reopen() }
     }
 
@@ -92,7 +95,9 @@ struct LibraryView: View {
                 }
                 if !library.issues.isEmpty {
                     Section("skipped") {
-                        ForEach(library.issues, id: \.self) { Text(verbatim: $0) }
+                        ForEach(library.issues.indices, id: \.self) { i in
+                            Text(verbatim: library.issues[i]())
+                        }
                     }
                 }
             }
@@ -116,6 +121,13 @@ struct LibraryView: View {
 
     private var settings: some View {
         Form {
+            Section {
+                Picker("language", selection: $language) {
+                    Text("automatic").tag(AppLanguage.system)
+                    Text("english").tag(AppLanguage.english)
+                    Text("chinese").tag(AppLanguage.chinese)
+                }
+            } footer: { Text("languageHint") }
             Section {
                 LabeledContent("source") { Text(verbatim: library.location) }
                 Button("chooseFolder", systemImage: "folder") { choose(true) }

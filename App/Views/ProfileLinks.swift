@@ -2,7 +2,7 @@ import SwiftUI
 import SaveCore
 
 func gameName(_ group: String, _ code: some BinaryInteger) -> String {
-    Bundle.main.localizedString(forKey: "\(group).\(code)", value: "#\(code)", table: nil)
+    AppLanguage.current.bundle.localizedString(forKey: "\(group).\(code)", value: "#\(code)", table: nil)
 }
 
 struct ProfileLinks: View {

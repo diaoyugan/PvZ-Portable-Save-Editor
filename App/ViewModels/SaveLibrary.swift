@@ -7,18 +7,18 @@ final class SaveLibrary {
     var page = Page.players
     private(set) var busy = false
     private(set) var entries: [SaveEntry] = []
-    private(set) var issues: [String] = []
+    private(set) var issues: [() -> String] = []
     private var names: [UInt32: String] = [:]
     private var folder: URL?
     private var single: URL?
     private let bookmarkKey = "userdataBookmark"
     var message: String?
     var hasSource: Bool { folder != nil || single != nil }
-    var location: String { (folder ?? single)?.lastPathComponent ?? String(localized: "none") }
+    var location: String { (folder ?? single)?.lastPathComponent ?? appText("none") }
 
     func playerName(_ entry: SaveEntry) -> String {
         guard let id = entry.playerID else { return entry.url.lastPathComponent }
-        return names[id] ?? String(localized: "playerNumber \(id)")
+        return names[id] ?? appText("playerNumber \(id)")
     }
 
     func replace(_ entry: SaveEntry) {
@@ -43,14 +43,14 @@ final class SaveLibrary {
             try await scan(url, directory: true, remember: stale)
         } catch {
             forget()
-            message = String(localized: "reauthorize") + "\n" + explanation(error)
+            message = appText("reauthorize") + "\n" + explanation(error)
         }
     }
 
     func refresh() async {
         guard let source = folder ?? single, !busy else { return }
         do { try await scan(source, directory: folder != nil, remember: false) }
-        catch { message = String(localized: "reauthorize") + "\n" + explanation(error) }
+        catch { message = appText("reauthorize") + "\n" + explanation(error) }
     }
 
     func open(_ result: Result<URL, Error>, directory: Bool) async {
@@ -70,11 +70,11 @@ final class SaveLibrary {
         let urls = directory ? try await FileAccess.saves(in: source) : [source]
         var items: [SaveEntry] = []
         var players: [UInt32: String] = [:]
-        var problems: [String] = []
+        var problems: [() -> String] = []
         var remaining = 48 * 1024 * 1024
         for url in urls {
             if remaining <= 0 || items.count + problems.count >= 512 {
-                problems.append(String(localized: "scanLimit"))
+                problems.append { appText("scanLimit") }
                 break
             }
             do {
@@ -86,7 +86,7 @@ final class SaveLibrary {
                         if let name = entry.name, !name.isEmpty { players[entry.id] = name }
                     }
                     if !directory {
-                        message = String(localized: "indexOnly \(index.entries.count)")
+                        message = appText("indexOnly \(index.entries.count)")
                         return
                     }
                 } else {
@@ -94,17 +94,17 @@ final class SaveLibrary {
                 }
             } catch {
                 if !directory { throw error }
-                problems.append(url.lastPathComponent + " — " + explanation(error))
+                problems.append { url.lastPathComponent + " — " + explanation(error) }
             }
         }
         if remember {
             do { UserDefaults.standard.set(try FileAccess.bookmark(source), forKey: bookmarkKey) }
             catch {
                 UserDefaults.standard.removeObject(forKey: bookmarkKey)
-                message = String(localized: "temporary")
+                message = appText("temporary")
             }
         }
-        if urls.isEmpty { message = String(localized: "empty") }
+        if urls.isEmpty { message = appText("empty") }
         folder = root
         single = directory ? nil : source
         entries = items

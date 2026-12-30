@@ -104,14 +104,18 @@ enum Disk {
             removeTemp = true
             return
         }
-        if let current, current != updated {
+        guard current == updated else {
             // Do not clobber a newer external write during recovery.
             if displaced == original { removeTemp = true }
             throw Failure.recoveryRequired
         }
         do {
+            guard try read(url) == updated else { throw Failure.recoveryRequired }
             try swap(temp, url)
-            guard let displaced, try read(url) == displaced else { throw Failure.recoveryRequired }
+            // Never unlink an external write that raced the rollback itself.
+            guard let displaced, try read(url) == displaced, try read(temp) == updated else {
+                throw Failure.recoveryRequired
+            }
             removeTemp = true
         } catch { throw Failure.recoveryRequired }
         if displaced != original { throw Failure.changed }

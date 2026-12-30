@@ -82,7 +82,7 @@ struct BackupManager: View {
             do {
                 let bytes = try await Task.detached { try Disk.read(url) }.value
                 document = ExportDocument(bytes)
-                filename = String(localized: "copyName \(name)")
+                filename = appText("copyName \(name)")
                 exporting = true
             } catch { problem = explanation(error) }
         }
