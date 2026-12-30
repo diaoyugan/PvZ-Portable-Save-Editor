@@ -2,6 +2,14 @@ import Foundation
 import SaveCore
 
 enum FileAccess {
+    static func applyingJSON(_ url: URL, to draft: SaveEntry) async throws -> SaveEntry {
+        try await read(url, scope: url) { local in
+            let data = try Disk.read(local, limit: 96 * 1024 * 1024)
+            let save = try draft.save.applyingJSON(data)
+            return SaveEntry(url: draft.url, folder: draft.folder, save: save)
+        }
+    }
+
     static func load(_ url: URL, folder: URL?) async throws -> SaveFile {
         try await read(url, scope: folder ?? url) { try SaveFile(Disk.read($0)) }
     }

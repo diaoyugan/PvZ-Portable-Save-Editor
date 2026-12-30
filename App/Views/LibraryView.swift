@@ -125,6 +125,7 @@ struct LibraryView: View {
                 }
             } footer: { Text("permissionHint") }
             Section("safety") {
+                NavigationLink("manageBackups") { BackupManager(entries: library.entries) }
                 Text("backupHint")
                 Text("closeGame")
             }
@@ -135,6 +136,7 @@ struct LibraryView: View {
                 LabeledContent("supported") { Text(verbatim: "0.3.2 · 0.3.3") }
                 Text("compatibility").font(.footnote).foregroundStyle(.secondary)
                 Text("credits").font(.footnote)
+                NavigationLink("license") { LicenseView() }
                 Link("upstream", destination: URL(string: "https://github.com/wszqkzqk/PvZ-Portable")!)
             }
         }

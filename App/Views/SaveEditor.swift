@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import SaveCore
 
 struct SaveEditor: View {
@@ -12,6 +13,8 @@ struct SaveEditor: View {
     @State private var showBackups = false
     @State private var document: ExportDocument?
     @State private var exporting = false
+    @State private var jsonExport = false
+    @State private var importing = false
     @State private var message: String?
     @State private var success = false
     @FocusState private var typing: Bool
@@ -65,6 +68,11 @@ struct SaveEditor: View {
                 }
                 information
                 Section {
+                    Button("jsonExport", systemImage: "square.and.arrow.up") { perform(write: false, json: true) }
+                    Button("jsonImport", systemImage: "square.and.arrow.down") { importing = true }
+                } footer: { Text("jsonHint") }
+                .disabled(!valid)
+                Section {
                     if source.folder != nil {
                         Button("save", systemImage: "square.and.arrow.down") {
                             typing = false
@@ -114,8 +122,12 @@ struct SaveEditor: View {
                     showBackups = false
                 }
             }
-            .fileExporter(isPresented: $exporting, document: document, contentType: .data,
-                          defaultFilename: String(localized: "copyName \(source.url.lastPathComponent)")) { result in
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+                importJSON(result)
+            }
+            .fileExporter(isPresented: $exporting, document: document, contentType: jsonExport ? .json : .data,
+                          defaultFilename: jsonExport ? source.url.lastPathComponent + ".json" :
+                            String(localized: "copyName \(source.url.lastPathComponent)")) { result in
                 document = nil
                 switch result {
                 case .success:
@@ -144,8 +156,14 @@ struct SaveEditor: View {
                     Text(verbatim: "\(player.achievements.filter { $0 != 0 }.count) / \(player.achievements.count)")
                 }
             }
+            ProfileLinks(player: player)
         case .level(let level):
             LevelInfo(entry: base, level: level)
+            Section {
+                NavigationLink { BoardBrowser(entry: $base) } label: {
+                    Label("objects", systemImage: "square.grid.3x3")
+                }
+            }
         case .index: EmptyView()
         }
     }
@@ -155,17 +173,43 @@ struct SaveEditor: View {
         input = entry.amount.map(String.init) ?? ""
     }
 
-    private func perform(write: Bool) {
+    private func workingCopy() throws -> SaveEntry {
+        if let value = UInt64(input), value != base.amount { return try base.changing(value) }
+        return base
+    }
+
+    private func importJSON(_ result: Result<URL, Error>) {
         guard valid, !busy else { return }
         busy = true
         typing = false
         Task {
             defer { busy = false }
             do {
-                var draft = base
-                if let value = UInt64(input), value != base.amount {
-                    draft = try base.changing(value)
+                let draft = try workingCopy()
+                let updated = try await FileAccess.applyingJSON(result.get(), to: draft)
+                reset(to: updated)
+                success = true
+                message = updated.save.serialized() == draft.save.serialized()
+                    ? String(localized: "jsonSame") : String(localized: "jsonApplied")
+            } catch {
+                success = false
+                switch error {
+                case SaveError.invalid("JSON source"): message = String(localized: "jsonMismatch")
+                case is SaveError, is DecodingError: message = String(localized: "jsonInvalid")
+                default: message = explanation(error)
                 }
+            }
+        }
+    }
+
+    private func perform(write: Bool, json: Bool = false) {
+        guard valid, !busy else { return }
+        busy = true
+        typing = false
+        Task {
+            defer { busy = false }
+            do {
+                let draft = try workingCopy()
                 let bytes = try await SaveOperations.prepare(source: source, draft: draft, write: write)
                 if write {
                     source = draft
@@ -174,7 +218,9 @@ struct SaveEditor: View {
                     success = true
                     message = String(localized: "saved")
                 } else {
-                    document = ExportDocument(bytes)
+                    let output = json ? try await Task.detached { try draft.save.exportJSON() }.value : bytes
+                    document = ExportDocument(output)
+                    jsonExport = json
                     exporting = true
                 }
             } catch {

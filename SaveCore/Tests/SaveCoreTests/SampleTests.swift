@@ -24,6 +24,14 @@ private func output(_ data: Data, _ name: String) throws {
 func realRoundTrip(_ name: String) throws {
     let source = try Data(contentsOf: samples.appendingPathComponent(name))
     let save = try SaveFile(source)
+    try check(save.applyingJSON(save.exportJSON()).serialized() == source, "bound JSON")
+    if case .level(let level) = save {
+        let preview = try BoardPreview(level)
+        #expect(preview.columns == 9)
+        #expect((5...6).contains(preview.rows))
+        #expect(preview.missing == 0)
+        #expect(Set(preview.pieces.map(\.id)).count == preview.pieces.count)
+    }
     try check(save.serialized() == source, "round trip")
     try check(SaveFile(json: save.exportJSON()).serialized() == source, "JSON round trip")
     #expect(throws: SaveError.self) { try SaveFile(source.dropLast()) }

@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ExportDocument: FileDocument {
-    static let readableContentTypes: [UTType] = [.data]
+    static let readableContentTypes: [UTType] = [.data, .json]
     let bytes: Data
     init(_ data: Data) { bytes = data }
     init(configuration: ReadConfiguration) throws {

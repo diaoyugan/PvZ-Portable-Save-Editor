@@ -161,6 +161,9 @@ func playerFile(plants: Int = 0) -> Data {
     edits["displayedCoins"] = "250"
     root["editable"] = edits
     let data = try SaveFile(json: JSONSerialization.data(withJSONObject: root)).serialized()
+    let edit = try JSONSerialization.data(withJSONObject: root)
+    #expect(try SaveFile(playerFile()).applyingJSON(edit).serialized() == data)
+    #expect(throws: SaveError.invalid("JSON source")) { try SaveFile(data).applyingJSON(edit) }
     #expect(try PlayerSave(data).rawCoins == 25)
     for bad in ["-1", "1.5", "18446744073709551615", "251"] {
         edits["displayedCoins"] = bad

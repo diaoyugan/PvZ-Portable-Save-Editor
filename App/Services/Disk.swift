@@ -5,10 +5,9 @@ import CryptoKit
 enum Disk {
     enum Failure: Error { case changed, exportOnly, recovered, recoveryRequired }
 
-    static func read(_ url: URL) throws -> Data {
+    static func read(_ url: URL, limit: Int = 32 * 1024 * 1024) throws -> Data {
         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink == false else { throw Failure.exportOnly }
-        let limit = 32 * 1024 * 1024
         guard let size = info.fileSize, size <= limit else { throw CocoaError(.fileReadTooLarge) }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
@@ -20,12 +19,37 @@ enum Disk {
         return bytes
     }
 
-    private static func backupDirectory(_ source: URL) throws -> URL {
+    static func backupKey(_ source: URL) -> String {
+        SHA256.hash(data: Data(source.standardizedFileURL.path.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func backupRoot() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true)
-        let key = SHA256.hash(data: Data(source.standardizedFileURL.path.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        let directory = root.appendingPathComponent("SaveBackups").appendingPathComponent(key)
+        let directory = root.appendingPathComponent("SaveBackups")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    static func allBackups() throws -> [URL] {
+        let fm = FileManager.default
+        let folders = try fm.contentsOfDirectory(at: backupRoot(), includingPropertiesForKeys: nil)
+        var files = [URL]()
+        for folder in folders where folder.lastPathComponent.count == 64 {
+            let info = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard info.isDirectory == true, info.isSymbolicLink == false else { continue }
+            for file in try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+                where file.pathExtension == "backup" {
+                let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                if values.isRegularFile == true && values.isSymbolicLink == false { files.append(file) }
+            }
+        }
+        return files.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    private static func backupDirectory(_ source: URL) throws -> URL {
+        let directory = try backupRoot().appendingPathComponent(backupKey(source))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }

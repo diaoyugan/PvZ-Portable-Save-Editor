@@ -126,7 +126,17 @@ extension SaveFile {
     }
 
     public init(json: Data) throws {
+        self = try Self.snapshot(json).validated()
+    }
+
+    public func applyingJSON(_ json: Data) throws -> SaveFile {
+        let snapshot = try Self.snapshot(json)
+        guard snapshot.original == serialized() else { throw SaveError.invalid("JSON source") }
+        return try snapshot.validated()
+    }
+
+    private static func snapshot(_ json: Data) throws -> Snapshot {
         guard json.count <= Limits.file * 3 else { throw SaveError.limit("JSON") }
-        self = try JSONDecoder().decode(Snapshot.self, from: json).validated()
+        return try JSONDecoder().decode(Snapshot.self, from: json)
     }
 }
