@@ -1,0 +1,12 @@
+"title" = "存档访问";
+"readOnly" = "只读检查";
+"instructions" = "在“文件”中打开“我的 iPhone”，找到 PvZ Portable，从 userdata 文件夹中选择一个文件。";
+"fallback" = "如果看不到该文件夹，请用“文件”或 Finder 将存档复制到可访问的位置，再选择副本。";
+"reading" = "正在检查访问权限…";
+"filename" = "文件名";
+"bytes" = "大小（字节）";
+"success" = "文件已打开";
+"scope" = "本次仅检查文件能否读取，尚未验证存档格式和内容。";
+"choose" = "选择文件";
+"error" = "无法打开文件";
+"dismiss" = "好";

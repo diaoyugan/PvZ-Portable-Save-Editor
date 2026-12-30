@@ -1,0 +1,20 @@
+name: SaveCore on Windows
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - run: swift --version
+      - run: swift build
+        working-directory: SaveCore
+      - run: swift test
+        working-directory: SaveCore

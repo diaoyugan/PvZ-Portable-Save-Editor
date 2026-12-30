@@ -1,0 +1,30 @@
+name: PvZSaveEditor
+options:
+  developmentLanguage: en
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  SaveCore:
+    path: SaveCore
+targets:
+  PvZSaveEditor:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    dependencies:
+      - package: SaveCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.pvzportable.saveeditor
+        PRODUCT_NAME: PvZSaveEditor
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: PvZ Save Editor
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    scheme:
+      gatherCoverageData: false

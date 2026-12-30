@@ -1,0 +1,15 @@
+/PvZ-Portable/
+/Samples/
+/userdata/
+userdata*.zip
+*.dat
+*.v4
+*.ipa
+*.p12
+*.mobileprovision
+.build/
+.swiftpm/
+*.xcodeproj/
+DerivedData/
+Payload/
+.DS_Store

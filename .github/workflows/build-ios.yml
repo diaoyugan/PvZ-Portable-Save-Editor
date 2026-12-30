@@ -1,0 +1,52 @@
+name: Build unsigned iPhone IPA
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26 and check the device SDK
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR="$(printf '%s\n' /Applications/Xcode_26.*.app | sort -V | tail -1)/Contents/Developer"
+          test -d "$DEVELOPER_DIR"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version | tee xcode-version.txt
+          grep -Eq '^Xcode 26([.]|$)' xcode-version.txt
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iPhoneOS $sdk"
+          test "${sdk%%.*}" = 26
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          xcodegen --version
+          xcodegen generate --spec project.yml
+      - name: Build Release for iPhone
+        run: |
+          xcodebuild -project PvZSaveEditor.xcodeproj -scheme PvZSaveEditor \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Verify and package
+        run: |
+          set -euo pipefail
+          app=DerivedData/Build/Products/Release-iphoneos/PvZSaveEditor.app
+          test "$(plutil -extract DTPlatformName raw "$app/Info.plist")" = iphoneos
+          test "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = 26.0
+          lipo -verify_arch arm64 "$app/PvZSaveEditor"
+          for lang in en zh-Hans; do
+            plutil -lint "$app/$lang.lproj/Localizable.strings"
+          done
+          mkdir Payload
+          ditto "$app" Payload/PvZSaveEditor.app
+          ditto -c -k --keepParent Payload PvZSaveEditor.ipa
+          unzip -tq PvZSaveEditor.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PvZSaveEditor-unsigned
+          path: PvZSaveEditor.ipa
+          if-no-files-found: error
