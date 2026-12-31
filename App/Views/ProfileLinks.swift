@@ -255,10 +255,38 @@ private struct ProfilePanel: View {
             ForEach(player.purchases.indices, id: \.self) { i in
                 if i != 9, i != 20, !PlayerSave.editablePurchases.contains(i), Consumable(rawValue: i) == nil,
                    i <= 30 || player.purchases[i] != 0 {
-                    LabeledContent(gameName("store", i), value: String(player.purchases[i]))
+                    shopRecord(i, player.purchases[i])
                 }
             }
         } header: { Text("readOnly") } footer: { Text("specialShop") }
+    }
+
+    private func shopRecord(_ slot: Int, _ raw: UInt32) -> some View {
+        let detail: String
+        switch slot {
+        case 10...12:
+            // GetCurrentDaysSince2000 uses local calendar days. Its first
+            // year is one-based due to C++ division truncating toward zero.
+            if raw == 0 {
+                detail = appText("noPurchaseDate")
+            } else if raw <= 2_921_939 {
+                let days = raw <= 366 ? raw - 1 : raw
+                let date = Date(timeIntervalSince1970: 946684800 + Double(days) * 86400)
+                detail = appText("lastPurchase") + " " + date.formatted(.iso8601.year().month().day())
+            } else {
+                detail = appText("unknownShopValue")
+            }
+        case 27:
+            detail = raw == 0 ? appText("treeNotOwned") : appText("treeOwned")
+        case 30:
+            detail = appText("legacyGameOffer")
+        default:
+            detail = appText("unknownShopValue")
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(gameName("store", slot), value: String(raw))
+            Text(verbatim: detail).font(.subheadline).foregroundStyle(.secondary)
+        }
     }
 
     private var snail: some View {
@@ -295,9 +323,16 @@ private struct ProfilePanel: View {
         } footer: { Text("awardHint") }
         ForEach(player.achievements.indices, id: \.self) { i in
             if let key = AchievementId(rawValue: Int32(i)) {
-                Toggle(gameName("award", i), isOn: Binding(get: { player.achievements[i] != 0 }, set: { earned in
+                Toggle(isOn: Binding(get: { player.achievements[i] != 0 }, set: { earned in
                     change { try $0.setAchievement(key, earned: earned) }
-                }))
+                })) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: gameName("award", i))
+                        Text(verbatim: gameName("awardRule", i))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
     }

@@ -26,7 +26,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: PvZ Save Editor
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        MARKETING_VERSION: "0.5.1"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "0.5.2"
+        CURRENT_PROJECT_VERSION: "10"
     scheme:
       gatherCoverageData: false
