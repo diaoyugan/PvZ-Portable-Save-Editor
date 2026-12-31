@@ -15,6 +15,9 @@ private struct Snapshot: Codable {
         if case .player = file, !legacy {
             schema = version2 ? "SaveCore/2" : "SaveCore/3"
             gardenCommands = []
+        } else if case .level = file, !legacy {
+            schema = "SaveCore/4"
+            gardenCommands = nil
         } else {
             schema = "SaveCore/1"
             gardenCommands = nil
@@ -68,6 +71,9 @@ private struct Snapshot: Codable {
             }
         case .level(let level):
             info["format"] = "level/1"
+            if !legacy {
+                for control in try level.controls() { edits[control.id] = String(control.value) }
+            }
             // Preserve duplicate fields and their order even if edits are ambiguous.
             for (i, chunk) in level.chunks.enumerated() where chunk.kind == .board {
                 for (j, body) in chunk.bodies.enumerated() {
@@ -133,6 +139,11 @@ private struct Snapshot: Codable {
             }
             return .player(player)
         case .level(var level):
+            let fields = try changes.filter { $0.key != "sun" }.mapValues { text in
+                guard let n = Int32(text) else { throw SaveError.invalidJSON }
+                return n
+            }
+            try level.applyLevelEdits(fields)
             if let value = changes["sun"] {
                 guard let amount = Int32(value) else { throw SaveError.invalidJSON }
                 try level.setSun(amount)

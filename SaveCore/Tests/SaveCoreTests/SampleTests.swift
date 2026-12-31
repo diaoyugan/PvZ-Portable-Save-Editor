@@ -9,6 +9,49 @@ private let samples = URL(fileURLWithPath: #filePath)
 private let present = FileManager.default.fileExists(atPath: samples.path)
 private let names = ["users.dat", "user1.dat", "game1_1.v4", "game1_26.v4", "game1_70.v4"]
 
+private func checkLevelEdits(_ original: LevelSave, _ name: String) throws {
+    var level = original
+    let kind: ChunkKind = name == "game1_1.v4" ? .plants : name == "game1_26.v4" ? .zombies : .gridItems
+    let id = try #require(try level.body(kind)?.objects.first(where: \.isActive)?.id)
+    let path = "\(kind).\(id)."
+    var changes: [String: Int32] = ["plantsEaten": 4, "plantsShoveled": 8]
+    switch kind {
+    case .plants:
+        changes["skyTimer"] = 200
+        changes["sunsFallen"] = 18
+        changes[path + "produceTimer"] = 80
+        changes[path + "lane"] = 2
+        changes[path + "column"] = 6
+        #expect(throws: SaveError.self) { try level.applyLevelEdits([path + "lane": 2, "plantsEaten": 8]) }
+    case .zombies:
+        changes[path + "lane"] = 3
+        changes[path + "pixelX"] = 600
+        changes[path + "groanTimer"] = 100
+        var rowOnly = original
+        try rowOnly.applyLevelEdits([path + "lane": 3])
+        #expect(try BoardPreview(rowOnly).pieces.first?.x == BoardPreview(original).pieces.first?.x)
+        #expect(throws: SaveError.self) { try level.applyLevelEdits([path + "pixelX": 200]) }
+    default:
+        changes[path + "brainHealth"] = 12
+        #expect(throws: SaveError.self) { try level.applyLevelEdits([path + "brainHealth": 0]) }
+    }
+    #expect(level.serialized() == original.serialized())
+    try level.applyLevelEdits(changes)
+    let result = try LevelSave(level.serialized())
+    let fields = try result.controls()
+    for (key, n) in changes { #expect(fields.first { $0.id == key }?.value == n) }
+    let file = SaveFile.level(original)
+    var root = try #require(JSONSerialization.jsonObject(with: file.exportJSON()) as? [String: Any])
+    var editable = try #require(root["editable"] as? [String: String])
+    for (key, n) in changes { editable[key] = String(n) }
+    root["editable"] = editable
+    try check(file.applyingJSON(JSONSerialization.data(withJSONObject: root)).serialized() == level.serialized(), "level JSON")
+    editable[path + "type"] = "1"
+    root["editable"] = editable
+    #expect(throws: SaveError.self) { try file.applyingJSON(JSONSerialization.data(withJSONObject: root)) }
+    try output(level.serialized(), "edit-" + name)
+}
+
 private func check(_ passed: Bool, _ context: String) throws {
     guard passed else { throw SaveError.invalid(context) }
 }
@@ -87,6 +130,7 @@ func realRoundTrip(_ name: String) throws {
         try check(PlayerSave(expected).rawCoins == target, "coin reload")
         try output(player.serialized(), name)
     case .level(var level):
+        try checkLevelEdits(level, name)
         try check(level.chunks.count == 20, "chunk count")
         let board = try #require(try level.body(.board))
         try check(board.board.count == 103, "board count")

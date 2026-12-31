@@ -84,12 +84,19 @@ public struct LevelSave: Sendable {
 
     // All variable-size structures remain immutable. Reparse after a patch so no
     // decoded view can retain stale offsets, values or checksum information.
-    mutating func patch<T: FixedWidthInteger>(_ value: T, at offset: Int) throws {
-        guard offset >= 24, offset <= 24 + payloadSize - MemoryLayout<T>.size else {
-            throw SaveError.invalid("payload offset")
-        }
+    mutating func patch(_ value: Int32, at offset: Int) throws {
+        try patchWords([offset: UInt32(bitPattern: value)])
+    }
+
+    mutating func patchWords(_ words: [Int: UInt32]) throws {
+        guard !words.isEmpty else { return }
         var result = bytes
-        try result.writeLE(value, at: offset)
+        for (offset, value) in words {
+            guard offset >= 24, offset <= 24 + payloadSize - 4 else {
+                throw SaveError.invalid("payload offset")
+            }
+            try result.writeLE(value, at: offset)
+        }
         let crc = CRC32.checksum(result[24..<(24 + payloadSize)])
         try result.writeLE(crc, at: 20)
         self = try LevelSave(result)

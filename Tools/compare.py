@@ -113,6 +113,31 @@ def compare(directory):
     print("Progress, store, challenges, achievements, growth, garden transfers and profile bytes OK")
     for mode in (1, 26, 70):
         name = f"game1_{mode}.v4"
+        modified = v4["parse_save_file"]((SAMPLES / name).read_bytes())
+        sections = modified["sections"]
+
+        def update(record, **changes):
+            for key, value in changes.items():
+                target = record if key in record else record["advanced"]
+                require(key in target, key)
+                target[key] = value
+
+        update(sections["board"], plants_eaten=4, plants_shoveled=8)
+        if mode == 1:
+            update(sections["board"], sun_countdown=200, num_suns_fallen=18)
+            obj = sections["plants"][0]
+            update(obj, row=1, col=5, start_row=1, launch_counter=80)
+            update(obj["advanced"]["gameobject"], x=440, y=180, render_order=312365)
+        elif mode == 26:
+            obj = sections["zombies"][0]
+            update(obj, row=2, pos_x=600.0, pos_y=250.0, groan_counter=100)
+            update(obj["advanced"]["gameobject"], x=600, y=250, render_order=323004)
+        else:
+            update(sections["grid_items"][0], grid_item_counter=12)
+        changed = (directory / ("edit-" + name)).read_bytes()
+        require(v4["write_save_file"](modified, []) == changed, f"{name} level edits")
+        require(v4["write_save_file"](v4["parse_save_file"](changed), []) == changed, "level reload")
+        print(f"{name}: counters and object changes match byte for byte")
         doc = v4["parse_save_file"]((SAMPLES / name).read_bytes())
         expected = level_values(v4, doc)
         actual = json.loads((directory / ("decoded-" + name)).read_bytes())

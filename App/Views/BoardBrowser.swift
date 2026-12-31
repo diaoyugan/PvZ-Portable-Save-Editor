@@ -19,7 +19,10 @@ private extension BoardPreview.Piece {
 struct BoardBrowser: View {
     @Binding var entry: SaveEntry
     @State private var preview: BoardPreview?
-    @State private var selection: Piece?
+    @State private var selection: LevelSelection?
+    @State private var controls = [LevelControl]()
+    @State private var confirmHeal = false
+    @State private var undo: LevelSave?
     @State private var tab = 0
     @State private var cell: Int?
     @State private var errorMessage: String?
@@ -36,37 +39,87 @@ struct BoardBrowser: View {
                 Text("board").tag(0)
                 Text("plants").tag(1)
                 Text("zombies").tag(2)
+                Text("fixtures").tag(3)
             }.pickerStyle(.segmented)
+            if let errorMessage { Text(verbatim: errorMessage).foregroundStyle(.red) }
             if let preview {
                 if preview.missing > 0 { Text("missingPieces").foregroundStyle(.secondary) }
                 if tab == 0 {
+                    let stats = controls.filter { $0.kind == .board }
+                    if !stats.isEmpty {
+                        Button("levelStats", systemImage: "timer") {
+                            selection = LevelSelection(title: appText("levelStats"), fields: stats)
+                        }
+                    }
                     if !garden, preview.rows > 0, preview.columns > 0,
                        let background = preview.background, (0...5).contains(background) || background == 8 {
                         board(preview, roof: background == 4 || background == 5)
                     } else { Text("noGrid") }
+                } else if tab == 3 {
+                    if case .level(let level) = entry.save {
+                        Fixtures(level: level, controls: controls, selection: $selection)
+                    }
                 } else {
-                    rows(preview.pieces.filter { $0.kind == (tab == 1 ? .plants : .zombies) })
+                    if !heal.isEmpty {
+                        Button("healAll", systemImage: "heart") { confirmHeal = true }
+                    }
+                    rows(preview.pieces.filter { $0.kind == selectedKind })
                 }
-            } else if let errorMessage {
-                Text(verbatim: errorMessage)
-            } else { ProgressView("reading") }
+            } else if errorMessage == nil { ProgressView("reading") }
+        }
+        .toolbar {
+            if let undo {
+                Button("undoBoard", systemImage: "arrow.uturn.backward") {
+                    do { try show(undo); self.undo = nil }
+                    catch { errorMessage = explanation(error) }
+                }
+            }
+        }
+        .confirmationDialog("healConfirm", isPresented: $confirmHeal, titleVisibility: .visible) {
+            Button("healAll") {
+                do { try apply(heal) } catch { errorMessage = explanation(error) }
+            }
+            Button("cancel", role: .cancel) {}
         }
         .navigationTitle("objects")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard case .level(let level) = entry.save else { return }
             do {
-                preview = try await Task.detached { try BoardPreview(level) }.value
+                let result = try await Task.detached { (try BoardPreview(level), try level.controls()) }.value
+                (preview, controls) = result
             } catch { errorMessage = explanation(error) }
         }
-        .sheet(item: $selection) { piece in
-            PieceDetail(piece: piece) { value in
-                guard case .level(var level) = entry.save else { throw SaveError.invalid("level") }
-                try level.setHealth(value, kind: piece.kind, id: piece.actor.id)
-                preview = try BoardPreview(level)
-                entry = SaveEntry(url: entry.url, folder: entry.folder, save: .level(level))
-            }
+        .sheet(item: $selection) { selected in
+            LevelDetail(item: selected, apply: apply)
         }
+    }
+
+    private var selectedKind: ChunkKind { tab == 1 ? .plants : .zombies }
+
+    private var heal: [String: Int32] {
+        var changes = [String: Int32]()
+        for field in controls where field.kind == selectedKind && field.property == .health &&
+            field.value < field.bounds.upperBound {
+            changes[field.id] = field.bounds.upperBound
+        }
+        return changes
+    }
+
+    private func show(_ level: LevelSave) throws {
+        let model = try BoardPreview(level)
+        controls = try level.controls()
+        preview = model
+        errorMessage = nil
+        entry = SaveEntry(url: entry.url, folder: entry.folder, save: .level(level))
+    }
+
+    private func apply(_ changes: [String: Int32]) throws {
+        guard case .level(let original) = entry.save else { throw SaveError.invalid("level") }
+        var draft = original
+        try draft.applyLevelEdits(changes)
+        try show(draft)
+        undo = original
     }
 
     @ViewBuilder private func board(_ model: BoardPreview, roof: Bool) -> some View {
@@ -141,7 +194,15 @@ struct BoardBrowser: View {
     @ViewBuilder private func rows(_ items: [Piece]) -> some View {
         if items.isEmpty { Text("noObjects").foregroundStyle(.secondary) }
         ForEach(items) { item in
-            Button { selection = item } label: {
+            Button {
+                guard case .level(let level) = entry.save else { return }
+                do {
+                    let record = try level.body(item.kind)?.objects.first { $0.id == item.actor.id }
+                    let fields = controls.filter { $0.kind == item.kind && $0.objectID == item.actor.id }
+                    selection = LevelSelection(title: item.name, fields: fields, piece: item,
+                                               attributes: try record?.attributes() ?? [:])
+                } catch { errorMessage = explanation(error) }
+            } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Label(item.name, systemImage: item.kind == .plants ? "leaf.fill" : "figure.walk")
                     Text(verbatim: appText("rowColumn") + " " + item.position +
@@ -153,50 +214,159 @@ struct BoardBrowser: View {
     }
 }
 
-private struct PieceDetail: View {
+private struct LevelSelection: Identifiable {
+    let id = UUID()
+    let title: String
+    let fields: [LevelControl]
+    var piece: Piece?
+    var attributes = [String: FieldValue]()
+}
+
+private struct Fixtures: View {
+    let level: LevelSave
+    let controls: [LevelControl]
+    @Binding var selection: LevelSelection?
+
+    var body: some View {
+        group(.gridItems, "gridItems")
+        group(.mowers, "mowers")
+    }
+
+    private func group(_ kind: ChunkKind, _ title: LocalizedStringKey) -> some View {
+        Section(title) {
+            if let pool = try? level.body(kind) {
+                let records = pool.objects.filter(\.isActive)
+                if records.isEmpty { Text("noObjects").foregroundStyle(.secondary) }
+                ForEach(records, id: \.id) { record in
+                    if let f = try? record.attributes(), f["mDead"] == .flag(false) {
+                        fixture(record, f)
+                    } else { Text("unavailable") }
+                }
+            } else { Text("unavailable") }
+        }
+    }
+
+    @ViewBuilder private func fixture(_ record: ObjectRecord, _ f: [String: FieldValue]) -> some View {
+        let mower = record.kind == .mowers
+        if case .signed(let type) = f[mower ? "mMowerType" : "mGridItemType"],
+           case .signed(let row) = f[mower ? "mRow" : "mGridY"],
+           case .signed(let state) = f[mower ? "mMowerState" : "mGridItemState"] {
+            let title = gameName(mower ? "mower" : "grid", type)
+            let editable = controls.filter { $0.kind == record.kind && $0.objectID == record.id }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: title)
+                if mower {
+                    Text(verbatim: appText("lane") + " \(Int(row) + 1) · " + gameName("mowerState", state))
+                        .foregroundStyle(.secondary)
+                } else if case .signed(let col) = f["mGridX"] {
+                    Text(verbatim: appText("rowColumn") + " \(Int(row) + 1), \(Int(col) + 1) · " +
+                         appText("actorState") + " \(state)").foregroundStyle(.secondary)
+                }
+                if let brain = editable.first {
+                    Button {
+                        selection = LevelSelection(title: title, fields: editable)
+                    } label: {
+                        LabeledContent("brainHealth", value: "\(brain.value) / 70")
+                    }
+                }
+            }
+        } else { Text("unavailable") }
+    }
+}
+
+private struct LevelDetail: View {
     @Environment(\.dismiss) private var dismiss
-    let piece: Piece
-    let apply: (Int32) throws -> Void
-    @State private var input = ""
+    let item: LevelSelection
+    let apply: ([String: Int32]) throws -> Void
+    @State private var input = [String: String]()
     @State private var problem: String?
 
-    private var valid: Bool {
-        guard let n = Int32(input) else { return false }
-        return n > 0 && n <= piece.actor.maximum && n != piece.actor.health
+    private var changes: [String: Int32]? {
+        var result = [String: Int32]()
+        for field in item.fields {
+            guard let text = input[field.id] else { continue }
+            guard let n = Int32(text), field.bounds.contains(n) else { return nil }
+            if n != field.value { result[field.id] = n }
+        }
+        return result
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LabeledContent("rowColumn", value: piece.position)
-                    if let x = piece.x, let y = piece.y {
-                        LabeledContent("pixels", value: "\(x), \(y)")
-                    }
-                    if let state = piece.state { LabeledContent("actorState", value: String(state)) }
-                    LabeledContent("actorID", value: String(piece.actor.id))
-                    LabeledContent("health", value: "\(piece.actor.health) / \(piece.actor.maximum)")
-                }
-                if piece.editable {
+                if let piece = item.piece {
                     Section {
-                        TextField("newHealth", text: $input).keyboardType(.numberPad)
-                    } footer: { Text("healthHint") }
-                } else { Text("readOnlyHealth") }
+                        LabeledContent("rowColumn", value: piece.position)
+                        if let x = piece.x, let y = piece.y {
+                            LabeledContent("pixels", value: "\(x), \(y)")
+                        }
+                        if let state = piece.state { LabeledContent("actorState", value: String(state)) }
+                        LabeledContent("actorID", value: String(piece.actor.id))
+                        LabeledContent("health", value: "\(piece.actor.health) / \(piece.actor.maximum)")
+                        if piece.kind == .zombies {
+                            armor("mHelm", "helmet")
+                            armor("mShield", "shield")
+                            armor("mFlying", "flight")
+                        }
+                    }
+                }
+                if !item.fields.isEmpty {
+                    Section {
+                        ForEach(item.fields) { field in
+                            editor(field)
+                        }
+                    } footer: {
+                        if item.piece != nil { Text("moveHint") }
+                        else { Text("counterHint") }
+                    }
+                } else { Text("readOnly") }
                 if let problem { Text(verbatim: problem).foregroundStyle(.red) }
             }
-            .navigationTitle(Text(verbatim: piece.name))
+            .navigationTitle(Text(verbatim: item.title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("close") { dismiss() } }
-                if piece.editable {
+                if !item.fields.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("apply") {
-                            guard valid, let value = Int32(input) else { return }
-                            do { try apply(value); dismiss() }
+                            guard let changes else { return }
+                            do { try apply(changes); dismiss() }
+                            catch SaveError.invalid("occupied") { problem = appText("busyTile") }
                             catch { problem = explanation(error) }
-                        }.disabled(!valid)
+                        }.disabled(changes?.isEmpty != false)
                     }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func armor(_ prefix: String, _ title: LocalizedStringKey) -> some View {
+        if case .signed(let n) = item.attributes[prefix + "Health"],
+           case .signed(let max) = item.attributes[prefix + "MaxHealth"], max > 0 {
+            LabeledContent(title, value: "\(n) / \(max)")
+        }
+    }
+
+    private func editor(_ field: LevelControl) -> some View {
+        let name = LocalizedStringKey(field.property == .health ? "newHealth" : field.property.rawValue)
+        let value = Binding<String>(get: { input[field.id] ?? String(field.value) },
+                                    set: { input[field.id] = $0; problem = nil })
+        return VStack(alignment: .leading) {
+            if field.property == .lane || field.property == .column {
+                Picker(name, selection: value) {
+                    ForEach(Array(field.bounds), id: \.self) { n in
+                        Text(verbatim: String(n)).tag(String(n))
+                    }
+                }
+            } else {
+                LabeledContent(name) {
+                    TextField(name, text: value).labelsHidden().multilineTextAlignment(.trailing)
+                        .keyboardType(.numberPad).monospacedDigit()
+                }
+                Text(verbatim: "\(field.bounds.lowerBound) – \(field.bounds.upperBound)")
+                    .font(.caption)
+                    .foregroundStyle(Int32(value.wrappedValue).map(field.bounds.contains) == true
+                                     ? Color.secondary : Color.red)
             }
         }
     }

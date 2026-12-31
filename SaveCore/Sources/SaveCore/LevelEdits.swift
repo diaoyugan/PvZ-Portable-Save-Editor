@@ -1,0 +1,232 @@
+// PvZ-Portable 0.3.2, Zhou Qiankang, LGPL-3.0-or-later.
+// Board::GridToPixelX/Y, Plant::CalcRenderOrder, Zombie::SetRow/GetPosYBasedOnRow.
+
+public struct LevelControl: Identifiable, Sendable {
+    public enum Property: String, Sendable {
+        case skyTimer, sunsFallen, plantsEaten, plantsShoveled
+        case health, lane, column, pixelX, produceTimer, groanTimer, brainHealth
+    }
+    public let id: String
+    public let property: Property
+    public let kind: ChunkKind
+    public let objectID: UInt32?
+    public let value: Int32
+    public let bounds: ClosedRange<Int32>
+    fileprivate let offset: Int?
+}
+
+private extension ObjectRecord {
+    func address(_ name: String) throws -> Int {
+        let base = Layouts.gameObject.first { $0.name == name }
+        guard let member = base ?? kind.tailLayout.first(where: { $0.name == name }),
+              member.width == 4, let field = try fields.unique(base == nil ? 100 : 1),
+              field.range.count >= member.offset + 4 else { throw SaveError.invalid("member") }
+        return field.range.lowerBound + member.offset
+    }
+}
+
+extension LevelSave {
+    // UI and JSON use the same one-based lanes and columns. A coordinate
+    // never maps to an isolated offset; validate the entire move first.
+    public func controls() throws -> [LevelControl] {
+        var result = [LevelControl]()
+        func board(_ property: LevelControl.Property, _ key: BoardKey, _ bounds: ClosedRange<Int32>) {
+            guard let field = try? body(.board)?.board.unique(key.rawValue), field.range.count == 4 else { return }
+            let n: Int32
+            switch try? value(key) {
+            case .signed(let i): n = i
+            case .unsigned(let i): n = Int32(bitPattern: i)
+            default: return
+            }
+            guard bounds.contains(n) else { return }
+            result.append(LevelControl(id: property.rawValue, property: property, kind: .board,
+                objectID: nil, value: n, bounds: bounds, offset: field.range.lowerBound))
+        }
+        board(.plantsEaten, .plantsEaten, 0...Int32.max)
+        board(.plantsShoveled, .plantsShoveled, 0...Int32.max)
+        // Board::UpdateSunSpawning uses min(950, 425 + 10 * count) + Rand(275).
+        if (try? value(.background)) == .signed(0),
+           case .signed(let timer) = try? value(.sunCountDown), timer > 0 {
+            board(.skyTimer, .sunCountDown, 1...1224)
+            board(.sunsFallen, .numSunsFallen, 0...1_000_000)
+        }
+
+        let lawn = try? FlatLawn(self)
+        for kind in [ChunkKind.plants, .zombies, .gridItems] {
+            guard let pool = try? body(kind) else { continue }
+            for record in pool.objects where record.isActive {
+                guard let id = record.id, let f = try? record.attributes(), f["mDead"] == .flag(false),
+                      let tail = try? record.fields.unique(100), let last = kind.tailLayout.last,
+                      tail.range.count == last.offset + last.width else { continue }
+                func add(_ property: LevelControl.Property, _ n: Int32, _ range: ClosedRange<Int32>,
+                         _ name: String? = nil) throws {
+                    guard range.contains(n) else { return }
+                    result.append(LevelControl(id: "\(kind).\(id).\(property.rawValue)", property: property,
+                        kind: kind, objectID: id, value: n, bounds: range, offset: try name.map(record.address)))
+                }
+                if kind == .gridItems {
+                    // Challenge::IZombieEatBrain scores and changes state at zero.
+                    if f["mGridItemType"] == .signed(12), f["mGridItemState"] == .signed(0),
+                       f["mGridX"] == .signed(0), case .signed(let row) = f["mGridY"], (0..<5).contains(row),
+                       case .signed(let count) = f["mGridItemCounter"] {
+                        try add(.brainHealth, count, 1...70, "mGridItemCounter")
+                    }
+                    continue
+                }
+                guard let actor = try record.actor(), actor.maximum > 0, actor.health > 0 else { continue }
+                let plant = kind == .plants
+                try add(.health, actor.health, 1...actor.maximum, plant ? "mPlantHealth" : "mBodyHealth")
+                guard let lawn, let x = lawn.movable(record, actor, f) else { continue }
+                try add(.lane, actor.row + 1, 1...5)
+                if plant {
+                    try add(.column, x + 1, 1...9)
+                    if f["mSeedType"] == .signed(1), f["mLaunchRate"] == .signed(2500),
+                       case .signed(let n) = f["mLaunchCounter"] {
+                        try add(.produceTimer, n, 1...2500, "mLaunchCounter")
+                    }
+                } else {
+                    try add(.pixelX, x, 40...799)
+                    if case .signed(let n) = f["mGroanCounter"] {
+                        try add(.groanTimer, n, 1...1499, "mGroanCounter")
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    public mutating func applyLevelEdits(_ changes: [String: Int32]) throws {
+        guard !changes.isEmpty else { return }
+        var remaining = changes
+        var words = [Int: UInt32]()
+        var moves = [ChunkKind: [UInt32: [LevelControl.Property: Int32]]]()
+        for c in try controls() {
+            guard let n = remaining.removeValue(forKey: c.id) else { continue }
+            guard c.bounds.contains(n) else { throw SaveError.outOfRange(c.id) }
+            if n == c.value { continue }
+            if let offset = c.offset { words[offset] = UInt32(bitPattern: n) }
+            else if let id = c.objectID { moves[c.kind, default: [:]][id, default: [:]][c.property] = n }
+        }
+        guard remaining.isEmpty else { throw SaveError.invalid("level edit") }
+        if !moves.isEmpty {
+            var lawn = try FlatLawn(self)
+            for (kind, requests) in moves {
+                for record in try body(kind)?.objects ?? [] {
+                    guard let id = record.id, let change = requests[id] else { continue }
+                    try lawn.move(record, change, into: &words)
+                }
+            }
+        }
+        try patchWords(words)
+    }
+}
+
+private struct FlatLawn {
+    private var occupied = Set<Int>()
+    private let hasZombies: Bool
+    private let hasPlants: Bool
+    private let animations: Set<UInt32>
+
+    init(_ level: LevelSave) throws {
+        let preview = try BoardPreview(level)
+        guard preview.rows == 5, preview.columns == 9, preview.missing == 0,
+              preview.background == 0 || preview.background == 1,
+              try level.value(.plantRow) == .integers([1,1,1,1,1,0]),
+              let plants = try level.body(.plants)?.pool, let zombies = try level.body(.zombies)?.pool,
+              try level.body(.projectiles)?.pool?.activeCount == 0,
+              let effects = try level.body(.reanimations)?.objects,
+              let items = try level.body(.gridItems)?.objects else { throw SaveError.invalid("terrain") }
+        animations = Set(effects.filter(\.isActive).compactMap(\.id))
+        hasZombies = zombies.activeCount > 0
+        hasPlants = plants.activeCount > 0
+        for r in 0..<5 {
+            for c in 0..<9 where preview.terrain(row: r, column: c) != 1 { throw SaveError.invalid("tile") }
+        }
+        for item in items where item.isActive {
+            let fields = try item.attributes()
+            guard case .signed(let x) = fields["mGridX"], case .signed(let y) = fields["mGridY"],
+                  fields["mGridItemType"] == .signed(4) || fields["mGridItemType"] == .signed(5)
+            else { throw SaveError.invalid("special board") }
+            guard (0...9).contains(x), (0..<5).contains(y) else { throw SaveError.invalid("portal") }
+            occupied.insert(Int(y) * 10 + Int(x))
+        }
+        for piece in preview.pieces {
+            guard let col = piece.column, (0..<9).contains(col), (0..<5).contains(piece.actor.row)
+            else { throw SaveError.invalid("piece") }
+            let cell = Int(piece.actor.row) * 10 + col
+            if case .plant(let seed) = piece.actor.species {
+                guard [1,21,23,39,44].contains(seed.rawValue), occupied.insert(cell).inserted
+                else { throw SaveError.invalid("stack or special plant") }
+            } else {
+                guard case .zombie(let type) = piece.actor.species, type.rawValue == 0 else {
+                    throw SaveError.invalid("special zombie")
+                }
+                occupied.insert(cell)
+            }
+        }
+    }
+
+    func movable(_ record: ObjectRecord, _ actor: ObjectRecord.Actor, _ f: [String: FieldValue]) -> Int32? {
+        let r = actor.row
+        guard (try? record.fields.unique(1)?.range.count) == 25,
+              case .unsigned(let bodyID) = f["mBodyReanimID"], animations.contains(bodyID) else { return nil }
+        if record.kind == .plants {
+            guard !hasZombies, case .signed(let col) = f["mPlantCol"], (0..<9).contains(col),
+                  f["mStartRow"] == .signed(r), f["mState"] == .signed(0),
+                  f["mSquished"] == .flag(false), f["mIsAsleep"] == .flag(false),
+                  f["mIsOnBoard"] == .flag(true), f["mOnBungeeState"] == .signed(0),
+                  f["mImitaterType"] == .signed(-1), f["mPottedPlantIndex"] == .signed(-1),
+                  f["mTargetZombieID"] == .unsigned(0), f["mParticleID"] == .unsigned(0),
+                  f["mTargetX"] == .signed(-1), f["mTargetY"] == .signed(-1),
+                  f["mShootingCounter"] == .signed(0) else { return nil }
+            let x = 40 + 80 * col
+            guard f["mX"] == .signed(x), f["mY"] == .signed(80 + 100 * r),
+                  f["mRenderOrder"] == .signed(302805 + 10000 * r - x) else { return nil }
+            return col
+        }
+        guard !hasPlants, f["mZombiePhase"] == .signed(0), f["mZombieHeight"] == .signed(0),
+              f["mHasHead"] == .flag(true), f["mIsEating"] == .flag(false),
+              f["mBlowingAway"] == .flag(false), f["mMindControlled"] == .flag(false),
+              f["mHasObject"] == .flag(false), f["mInPool"] == .flag(false),
+              f["mOnHighGround"] == .flag(false), f["mAltitude"] == .float(0),
+              f["mTargetPlantID"] == .unsigned(0), f["mRelatedZombieID"] == .unsigned(0),
+              f["mFollowerZombieID"] == .ids([0,0,0,0]), f["mAttachmentID"] == .signed(0),
+              f["mLastPortalX"] == .signed(-1), f["mTargetCol"] == .signed(-1),
+              f["mHelmType"] == .signed(0), f["mShieldType"] == .signed(0),
+              case .float(let x) = f["mPosX"], x >= 40, x < 800,
+              f["mX"] == .signed(Int32(x)), f["mPosY"] == .float(Float(50 + 100 * r)),
+              f["mY"] == .signed(50 + 100 * r), f["mRenderOrder"] == .signed(303004 + r * 10000)
+        else { return nil }
+        return Int32(x)
+    }
+
+    mutating func move(_ record: ObjectRecord, _ change: [LevelControl.Property: Int32],
+                       into words: inout [Int: UInt32]) throws {
+        let f = try record.attributes()
+        guard let actor = try record.actor(), let old = movable(record, actor, f) else {
+            throw SaveError.invalid("position")
+        }
+        let plant = record.kind == .plants
+        let row = change[.lane].map { $0 - 1 } ?? actor.row
+        let x = plant ? 40 + 80 * (change[.column].map { $0 - 1 } ?? old) : change[.pixelX] ?? old
+        let y = (plant ? 80 : 50) + 100 * row
+        let cell = Int(row * 10 + min(8, (x - 40) / 80))
+        let sameTile = !plant && row == actor.row && min(8, (old - 40) / 80) == min(8, (x - 40) / 80)
+        guard sameTile || occupied.insert(cell).inserted else { throw SaveError.invalid("occupied") }
+        func put(_ key: String, _ value: Int32) throws {
+            words[try record.address(key)] = UInt32(bitPattern: value)
+        }
+        try put("mRow", row)
+        try put("mX", x)
+        try put("mY", y)
+        if plant {
+            try put("mPlantCol", (x - 40) / 80)
+            try put("mStartRow", row)
+            try put("mRenderOrder", 302805 + 10000 * row - x)
+        } else {
+            if change[.pixelX] != nil { words[try record.address("mPosX")] = Float(x).bitPattern }
+            words[try record.address("mPosY")] = Float(y).bitPattern
+            try put("mRenderOrder", 303004 + 10000 * row)
+        }
+    }
+}
