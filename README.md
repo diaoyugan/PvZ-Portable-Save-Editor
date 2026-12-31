@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-An offline save editor for [PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable) on iPhone. Select the game’s `userdata` folder in Files to browse player profiles and saved levels.
+An offline save editor for [PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable). Select the game’s `userdata` folder in Files to browse player profiles and saved levels.
 
 - View adventure progress, plant unlocks, achievements and your Zen Garden.
 - Adjust coins and sun, or tap a tile on the board to edit a plant’s or zombie’s health.
@@ -10,7 +10,11 @@ An offline save editor for [PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portab
 
 Changes stay in a working copy until you save. The editor backs up the original before replacing it. **Quit the game before editing.**
 
-Built with Swift and SwiftUI for iOS 26 or later. Available in English and Simplified Chinese.
+## Platforms and save compatibility
+
+**Editor** — Currently available only on iOS 26 or later, in English and Simplified Chinese. The app uses Swift and SwiftUI. Its save editing core, [SaveCore](SaveCore/), is a standalone, cross-platform Swift package.
+
+**Save files** — PvZ-Portable runs on multiple platforms. You can transfer saves from another platform to your iPhone and open them in the editor if the format is compatible. Compatibility with saves from other platforms still needs testing.
 
 ## Credits and license
 
