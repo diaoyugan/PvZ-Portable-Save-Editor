@@ -6,13 +6,14 @@ typealias AddActorField = (ActorProperty, Int32, ClosedRange<Int32>, String?) th
 
 extension LevelSave {
     // Never edit a stale generation or a body shared between actors.
-    func uniqueBodies() throws -> [UInt32: ObjectRecord] {
+    func uniqueBodies(includeHeads: Bool = true) throws -> [UInt32: ObjectRecord] {
         var ids = Set<UInt32>()
         var shared = Set<UInt32>()
         for kind in [ChunkKind.zombies, .plants] {
             for record in try body(kind)?.objects ?? [] where record.isActive {
-                if case .unsigned(let id) = try record.attributes()["mBodyReanimID"], !ids.insert(id).inserted {
-                    shared.insert(id)
+                let f = try record.attributes()
+                for key in includeHeads ? ["mBodyReanimID", "mSpecialHeadReanimID"] : ["mBodyReanimID"] {
+                    if case .unsigned(let id) = f[key], id != 0, !ids.insert(id).inserted { shared.insert(id) }
                 }
             }
         }
@@ -93,8 +94,48 @@ extension LevelSave {
         }
     }
 
+    // Only change countdowns already running. Leave the actual action to the game.
+    static func plantDelays(_ f: ActorAttributes, _ add: AddActorField) throws {
+        guard case .signed(let seed) = f["mSeedType"], case .signed(let state) = f["mState"],
+              f["mIsOnBoard"] == .flag(true), f["mSquished"] == .flag(false),
+              f["mOnBungeeState"] == .signed(0), f["mIsAsleep"] == .flag(false),
+              f["mPottedPlantIndex"] == .signed(-1) else { return }
+        if case .signed(let time) = f["mStateCountdown"] {
+            if seed == 48, state == 0, case .signed(let target) = f["mImitaterType"], (0..<40).contains(target) {
+                try add(.imitateDelay, time, 1...200, "mStateCountdown")
+            } else if seed == 38 && state == 46 {
+                try add(.coinWindow, time, 1...6000, "mStateCountdown")
+            }
+        }
+        guard case .signed(let delay) = f["mDoSpecialCountdown"], delay > 1 else { return }
+        switch (seed, state) {
+        case (2,0), (20,0), (14,2), (15,2), (27,0):
+            if delay <= (seed == 27 ? 50 : 100) { try add(.specialDelay, delay, 1...delay, "mDoSpecialCountdown") }
+        default: break
+        }
+    }
+
+    static func actionDelays(_ f: ActorAttributes, _ body: ObjectRecord, _ head: Int32?, _ add: AddActorField) throws {
+        guard case .signed(let type) = f["mZombieType"], case .signed(let phase) = f["mZombiePhase"],
+              f["mHasHead"] == .flag(true), case .signed(let n) = f["mPhaseCounter"], n > 0,
+              case .signed(let def) = try body.attributes()["mReanimationType"] else { return }
+        // UpdateZombiePeaHead and UpdateZombieGatlingHead begin their firing
+        // sequences at 35 and 100. Never skip or replay a shot.
+        switch (type, phase, def) {
+        case (26,0,21) where head == 4: try add(.headAttack, n, 36...150, "mPhaseCounter")
+        case (29,0,21) where head == 80: try add(.headAttack, n, 101...150, "mPhaseCounter")
+        case (28,0,21) where head == 33 && n > 1: try add(.pepperFuse, n, 1...n, "mPhaseCounter")
+        case (20,6,66):
+            if case .signed(let col) = f["mTargetCol"], (0..<9).contains(col), f["mRelatedZombieID"] == .unsigned(0) {
+                try add(.bungeeWait, n, 1...300, "mPhaseCounter")
+            }
+        case (25,87,74): try add(.bossSpit, n, 1...500, "mPhaseCounter")
+        default: break
+        }
+    }
+
     static func zombieOptions(_ f: ActorAttributes, _ animation: ObjectRecord, _ add: AddActorField,
-                              expanded: Bool = true) throws {
+                              expanded: Bool = true, current: Bool = true, head: Int32? = nil) throws {
         guard case .signed(let type) = f["mZombieType"], case .signed(let phase) = f["mZombiePhase"],
               case .signed(let timer) = f["mPhaseCounter"], f["mHasHead"] == .flag(true) else { return }
         let a = try animation.attributes()
@@ -120,6 +161,10 @@ extension LevelSave {
                  (14,51,60), (14,55,60), (14,56,60), (15,15,64), (16,75,55),
                  (17,37,58), (17,38,58), (18,0,61), (19,0,94), (19,91,94),
                  (21,76,68), (21,0,68), (23,0,56), (24,0,57), (32,0,56): break
+            case (20,6,66), (17,36,58), (22,0,67), (22,68,67):
+                guard current else { return }
+            case (26...29,0,21), (31,0,21):
+                guard current, let head, [26:4, 27:5, 28:33, 29:80, 31:16][type] == head else { return }
             default: return
             }
         }
@@ -134,7 +179,7 @@ extension LevelSave {
               case .signed(let butter) = f["mButteredCounter"], (0...400).contains(butter),
               case .float(let speed) = a["mAnimRate"], speed.isFinite,
               (ice > 0 || butter > 0) ? speed == 0 : speed > 0 else { return }
-        if !eating && f["mLastPortalX"] == .signed(-1) && ![19,23,32].contains(type) {
+        if !eating && f["mLastPortalX"] == .signed(-1) && ![19,20,22,23,32].contains(type) {
             try add(.hypnotized, mind ? 1 : 0, 0...1, nil)
         }
         try add(.chillTicks, chill, 0...2000, "mChilledCounter")
@@ -197,6 +242,9 @@ extension ObjectRecord {
     }
 
     func helmetTrack(_ f: ActorAttributes) throws -> HelmetTrack? {
+        if f["mHelmType"] == .signed(3), let gear = try removableHelmet(f) {
+            return HelmetTrack(offset: gear.image, maximum: gear.maximum, damaged: 280)
+        }
         if f["mHelmType"] == .signed(3) || f["mHelmType"] == .signed(4) {
             return try damagedGear(f, shield: false)
         }

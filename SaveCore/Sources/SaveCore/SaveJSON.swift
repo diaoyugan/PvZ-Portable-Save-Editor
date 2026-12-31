@@ -12,12 +12,12 @@ private struct Snapshot: Codable {
     let gardenCommands: [[String: String]]?
 
     init(_ file: SaveFile, legacy: Bool = false, version2: Bool = false, extended: Bool = true,
-         expanded: Bool = true) throws {
+         levelVersion: Int = 8) throws {
         if case .player = file, !legacy {
             schema = version2 ? "SaveCore/2" : extended ? "SaveCore/5" : "SaveCore/3"
             gardenCommands = []
         } else if case .level = file, !legacy {
-            schema = extended ? (expanded ? "SaveCore/7" : "SaveCore/6") : "SaveCore/4"
+            schema = "SaveCore/\(levelVersion)"
             gardenCommands = nil
         } else {
             schema = "SaveCore/1"
@@ -79,7 +79,7 @@ private struct Snapshot: Codable {
         case .level(let level):
             info["format"] = "level/1"
             if !legacy {
-                for control in try level.controls(extended: extended, expanded: expanded) {
+                for control in try level.controls(version: levelVersion) {
                     edits[control.id] = String(control.value)
                 }
             }
@@ -115,8 +115,8 @@ private struct Snapshot: Codable {
               originalCRC == String(CRC32.checksum(original)) else { throw SaveError.invalidJSON }
         let file = try SaveFile(original)
         let reference = try Snapshot(file, legacy: schema == "SaveCore/1", version2: schema == "SaveCore/2",
-                                     extended: ["SaveCore/5", "SaveCore/6", "SaveCore/7"].contains(schema),
-                                     expanded: schema == "SaveCore/7")
+                                     extended: schema == "SaveCore/5",
+                                     levelVersion: ["SaveCore/4": 4, "SaveCore/6": 6, "SaveCore/7": 7][schema] ?? 8)
         guard schema == reference.schema, (gardenCommands == nil) == (reference.gardenCommands == nil),
               reference.readOnly == readOnly, reference.editable.keys == editable.keys else {
             throw SaveError.invalidJSON

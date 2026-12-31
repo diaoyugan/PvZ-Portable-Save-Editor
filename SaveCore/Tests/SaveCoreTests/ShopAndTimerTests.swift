@@ -90,6 +90,46 @@ private func animationFixture(_ definition: Int32) throws -> ObjectRecord {
     return try ObjectRecord(kind: .reanimations, id: 65536, fields: fields)
 }
 
+@Test func shotPreparationCannotSkipEvents() throws {
+    let body = try animationFixture(21)
+    for (type, head, threshold): (Int32, Int32, Int32) in [(26,4,35), (29,80,100)] {
+        var f: ActorAttributes = ["mZombieType": .signed(type), "mZombiePhase": .signed(0), "mHasHead": .flag(true)]
+        for ticks in [Int32.min, -1, 0, threshold, threshold + 1, 150, 151, Int32.max] {
+            f["mPhaseCounter"] = .signed(ticks)
+            var fields = [ActorProperty]()
+            try LevelSave.actionDelays(f, body, head) { key, value, range, _ in
+                if range.contains(value) { fields.append(key) }
+            }
+            let expected: [ActorProperty] = ticks > threshold && ticks <= 150 ? [.headAttack] : []
+            #expect(fields == expected)
+            for missing: Int32? in [nil, 99] {
+                try LevelSave.actionDelays(f, body, missing) { _,_,_,_ in Issue.record("Invalid head") }
+            }
+        }
+    }
+}
+
+@Test func specialPlantDelaysStayInPhase() throws {
+    var f: ActorAttributes = ["mIsOnBoard": .flag(true), "mSquished": .flag(false),
+        "mIsAsleep": .flag(false), "mOnBungeeState": .signed(0), "mPottedPlantIndex": .signed(-1),
+        "mDoSpecialCountdown": .signed(40), "mStateCountdown": .signed(60), "mImitaterType": .signed(0)]
+    let cases: [(Int32, Int32, ActorProperty, Int32)] = [
+        (2,0,.specialDelay,40), (20,0,.specialDelay,40), (27,0,.specialDelay,40),
+        (14,2,.specialDelay,40), (15,2,.specialDelay,40), (48,0,.imitateDelay,200), (38,46,.coinWindow,6000)]
+    for (seed,state,key,max) in cases {
+        f["mSeedType"] = .signed(seed)
+        f["mState"] = .signed(state)
+        var seen = [ActorProperty]()
+        try LevelSave.plantDelays(f) { property,_,range,_ in
+            #expect(range == 1...max)
+            seen.append(property)
+        }
+        #expect(seen == [key])
+        f["mState"] = .signed(-1)
+        try LevelSave.plantDelays(f) { _,_,_,_ in Issue.record("Invalid state") }
+    }
+}
+
 @Test func statusControlsRespectPoseAndLinks() throws {
     let body = try animationFixture(21)
     var f: ActorAttributes = [

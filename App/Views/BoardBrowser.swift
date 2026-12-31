@@ -133,6 +133,7 @@ struct BoardBrowser: View {
             ("fastMagnet", .magnetTimer, 1)
         ] : [
             ("stripHelmets", .helmetEquipped, 0), ("restoreHelmets", .helmetEquipped, 1),
+            ("fastBungee", .bungeeWait, 1), ("slowBungee", .bungeeWait, 300),
             ("chillAll", .chillTicks, 1000), ("freezeAll", .iceTicks, 300),
             ("butterAll", .butterTicks, 400), ("charmAll", .hypnotized, 1),
             ("uncharmAll", .hypnotized, 0), ("clearChill", .chillTicks, 0),
@@ -148,14 +149,19 @@ struct BoardBrowser: View {
             return changes.isEmpty ? nil : BatchEdit(id: name, changes: changes)
         }
         if selectedKind == .zombies {
-            for repair in [true, false] {
+            let limits: [(String, [LevelControl.Property], Bool)] = [
+                ("fastHead", [.headAttack], false), ("slowHead", [.headAttack], true),
+                ("repairGear", [.helmetHP, .shieldHP, .flightHP], true),
+                ("weakenGear", [.helmetHP, .shieldHP, .flightHP], false)
+            ]
+            for (name, properties, maximum) in limits {
                 var changes = [String: Int32]()
-                for field in controls where [.helmetHP, .shieldHP, .flightHP].contains(field.property) {
-                    let value = repair ? field.bounds.upperBound : field.bounds.lowerBound
+                for field in controls where properties.contains(field.property) {
+                    let value = maximum ? field.bounds.upperBound : field.bounds.lowerBound
                     if value != field.value { changes[field.id] = value }
                 }
                 if !changes.isEmpty {
-                    result.append(BatchEdit(id: repair ? "repairGear" : "weakenGear", changes: changes))
+                    result.append(BatchEdit(id: name, changes: changes))
                 }
             }
         }
@@ -382,7 +388,9 @@ private struct LevelDetail: View {
                         if let x = piece.x, let y = piece.y {
                             LabeledContent("pixels", value: "\(x), \(y)")
                         }
-                        if let state = piece.state { LabeledContent("actorState", value: String(state)) }
+                        if let state = piece.state {
+                            LabeledContent("actionPhase", value: gameName(piece.kind == .plants ? "plantPhase" : "zombiePhase", state))
+                        }
                         LabeledContent("actorID", value: String(piece.actor.id))
                         LabeledContent("health", value: "\(piece.actor.health) / \(piece.actor.maximum)")
                         if piece.kind == .zombies {
@@ -408,6 +416,7 @@ private struct LevelDetail: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 5) {
                             if item.fields.contains(where: { $0.property == .helmetEquipped }) { Text("equipHint") }
+                            if item.fields.contains(where: { $0.property == .headAttack }) { Text("headHint") }
                             if let gear = item.fields.first(where: { $0.property == .helmetHP || $0.property == .shieldHP }), !removing {
                                 if case .signed(let limit) = item.attributes[gear.property == .helmetHP ? "mHelmMaxHealth" : "mShieldMaxHealth"],
                                    gear.bounds == 1...limit {

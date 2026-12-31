@@ -100,11 +100,11 @@ def compare_extra(directory, user, v4):
                 changed = 0
                 for old, new in zip(s["zombies"], bare["sections"]["zombies"], strict=True):
                     if old != new:
-                        require(old["zombie_type"] in ("ZOMBIE_PAIL", "ZOMBIE_TRAFFIC_CONE")
+                        require(old["zombie_type"] in ("ZOMBIE_PAIL", "ZOMBIE_TRAFFIC_CONE", "ZOMBIE_FOOTBALL")
                                 and old["helm_health"] > 0 and new == dict(old, helm_type="HELMTYPE_NONE",
                                                                          helm_health=0), "drop helmet")
                         changed += 1
-                require(changed == 7 and v4["write_save_file"](bare, []) == stripped, "helmet batch")
+                require(changed == 8 and v4["write_save_file"](bare, []) == stripped, "helmet batch")
                 for plant in s["plants"]:
                     if plant["state"] == "STATE_MAGNETSHROOM_CHARGING":
                         plant["advanced"]["state_countdown"] = 100
@@ -137,11 +137,72 @@ def compare_extra(directory, user, v4):
         print(f"Additional {path.name} OK")
 
 
+def football_layers(v4, raw):
+    pool = v4["parse_tlv_fields"](v4["parse_tlv_fields"](raw[24:])[11][4:])[1]
+    offset = 20
+    for _ in range(struct.unpack_from("<I", pool, 4)[0]):
+        key, size = struct.unpack_from("<II", pool, offset)
+        offset += 8
+        if key >> 16:
+            body = v4["parse_tlv_fields"](pool[offset:offset + size])[1]
+            if struct.unpack_from("<ii", body) == (29, 29):
+                yield tuple(struct.unpack_from("<ii", body, 136 + track * 84 + 56) for track in (16, 22))
+        offset += size
+
+
+def compare_expanded(directory, user, v4):
+    if not (SAMPLES.parent / "Expanded").is_dir():
+        print("Expanded private fixtures not installed, skipping")
+        return
+    for path in sorted((SAMPLES.parent / "Expanded").glob("*")):
+        if path.suffix not in (".dat", ".v4"):
+            continue
+        raw = path.read_bytes()
+        edited = (directory / ("expanded-" + path.name)).read_bytes()
+        if path.suffix == ".dat":
+            kind = "index" if path.name == "users.dat" else "details"
+            expected = user["write_" + kind](user["parse_" + kind](raw))
+        else:
+            doc = v4["parse_save_file"](raw)
+            fields = json.loads((directory / ("expanded-fields-" + path.name)).read_bytes())
+            require(level_values(v4, doc) == {k: base64.b64decode(n) for k, n in fields.items()}, path.name)
+            zombies = doc["sections"]["zombies"]
+            if path.name == "game2_27.v4":
+                removed = (directory / "football-off.v4").read_bytes()
+                bare = v4["parse_save_file"](removed)
+                require(list(football_layers(v4, removed)) == [((879, 0), (879, -1))] * 2, "football hidden")
+                require(list(football_layers(v4, edited)) == [((879, -1), (280, 0))] * 2, "football damaged")
+                for z, off in zip(zombies, bare["sections"]["zombies"], strict=True):
+                    if z["zombie_type"] == "ZOMBIE_FOOTBALL":
+                        require(off == dict(z, helm_type="HELMTYPE_NONE", helm_health=0), "football removal")
+                        z["helm_health"] = 600
+                    else:
+                        require(off == z, "other gear")
+                loaded = v4["parse_save_file"](edited)
+                require(loaded["sections"]["zombies"] == zombies, "football durability")
+                doc = loaded
+            elif path.name == "game2_32.v4":
+                for z in zombies:
+                    z["advanced"]["phase_counter"] = 36
+            elif path.name == "game2_70.v4":
+                for z in zombies:
+                    if z["zombie_type"] == "ZOMBIE_BUNGEE":
+                        z["advanced"]["phase_counter"] = 65
+                    elif z["zombie_type"] == "ZOMBIE_DIGGER":
+                        z["helm_health"] = 90
+            elif path.name == "game2_17.v4":
+                next(z for z in zombies if z["zombie_type"] == "ZOMBIE_NEWSPAPER")["shield_health"] = 110
+            expected = v4["write_save_file"](doc, [])
+        require(expected == edited, "expanded " + path.name)
+    print("Expanded samples and linked equipment OK")
+
+
 def compare(directory):
     lock = dict(line.split("=", 1) for line in (ROOT / "Tools/upstream.lock").read_text().splitlines())
     user = converter("user", lock["user_converter_revision"])
     v4 = converter("v4", lock["revision"])
     compare_extra(directory, user, v4)
+    compare_expanded(directory, user, v4)
     index = user["parse_index"]((SAMPLES / "users.dat").read_bytes())
     require(user["write_index"](index) == (directory / "users.dat").read_bytes(), "index")
     original = user["parse_details"]((SAMPLES / "user1.dat").read_bytes())

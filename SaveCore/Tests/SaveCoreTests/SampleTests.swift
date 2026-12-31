@@ -9,6 +9,88 @@ private let samples = URL(fileURLWithPath: #filePath)
 private let present = FileManager.default.fileExists(atPath: samples.path)
 private let names = ["users.dat", "user1.dat", "game1_1.v4", "game1_26.v4", "game1_70.v4"]
 private let extra = samples.deletingLastPathComponent().appendingPathComponent("Additional")
+private let expandedSamples = samples.deletingLastPathComponent().appendingPathComponent("Expanded")
+private let expandedNames = ["users.dat", "user1.dat", "user2.dat", "game1_1.v4.json",
+    "game1_2.v4", "game1_3.v4", "game1_70.v4", "game2_17.v4", "game2_19.v4", "game2_20.v4",
+    "game2_21.v4", "game2_23.v4", "game2_27.v4", "game2_30.v4", "game2_32.v4",
+    "game2_35.v4", "game2_60.v4", "game2_70.v4"]
+
+@Test(.enabled(if: FileManager.default.fileExists(atPath: expandedSamples.path), "Private fixtures not installed"),
+      arguments: expandedNames)
+func realRoundTripExpanded(_ name: String) throws {
+    let bytes = try Data(contentsOf: expandedSamples.appendingPathComponent(name))
+    let file = try name.hasSuffix(".json") ? SaveFile(json: bytes) : SaveFile(bytes)
+    let raw = try file.serialized()
+    if !name.hasSuffix(".json") { try check(raw == bytes, name) }
+    let json = try file.exportJSON()
+    try check(file.applyingJSON(json).serialized() == raw, name + " JSON")
+    guard case .level(var level) = file else {
+        try output(raw, "expanded-" + name)
+        return
+    }
+    try output(level.comparisonData(), "expanded-fields-" + name)
+    let fields = try level.controls()
+    var changes = [String: Int32]()
+    switch name {
+    case "game2_27.v4":
+        var legacy = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        legacy["schema"] = "SaveCore/7"
+        let previous = try level.controls(version: 7)
+        var oldFields = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, String($0.value)) })
+        oldFields["sun"] = (legacy["editable"] as? [String: String])?["sun"]
+        legacy["editable"] = oldFields
+        try check(file.applyingJSON(JSONSerialization.data(withJSONObject: legacy)).serialized() == raw, "v7")
+        let helmets = fields.filter { $0.property == .helmetHP && $0.bounds == 1...1400 }
+        #expect(helmets.count == 2)
+        for h in helmets {
+            let toggle = try #require(fields.first { $0.property == .helmetEquipped && $0.objectID == h.objectID })
+            changes[toggle.id] = 0
+        }
+        var test = level
+        try test.applyLevelEdits(changes)
+        try output(test.serialized(), "football-off.v4")
+        try test.applyLevelEdits(changes.mapValues { _ in 1 })
+        try test.applyLevelEdits(Dictionary(uniqueKeysWithValues: helmets.map { ($0.id, $0.value) }))
+        try check(test.serialized() == bytes, "restore football")
+        changes = Dictionary(uniqueKeysWithValues: helmets.map { ($0.id, 600) })
+    case "game2_32.v4":
+        let timers = fields.filter { $0.property == .headAttack }
+        #expect(timers.count == 5)
+        let butter = fields.filter { $0.property == .butterTicks }
+        #expect(butter.count == 5)
+        var stopped = level
+        try stopped.applyLevelEdits(Dictionary(uniqueKeysWithValues: butter.map { ($0.id, 400) }))
+        let bodies = try stopped.uniqueBodies()
+        for zombie in try stopped.body(.zombies)?.objects ?? [] where zombie.isActive {
+            let f = try zombie.attributes()
+            for key in ["mBodyReanimID", "mSpecialHeadReanimID"] {
+                guard case .unsigned(let id) = f[key] else { throw SaveError.invalid(key) }
+                #expect(try bodies[id]?.attributes()["mAnimRate"] == .float(0))
+            }
+        }
+        for item in timers {
+            #expect(throws: SaveError.self) { try level.applyLevelEdits([item.id: 35]) }
+            changes[item.id] = 36
+        }
+    case "game2_70.v4":
+        changes[try #require(fields.first { $0.property == .bungeeWait }).id] = 65
+        changes[try #require(fields.first { $0.property == .helmetHP }).id] = 90
+    case "game2_17.v4":
+        changes[try #require(fields.first { $0.property == .shieldHP }).id] = 110
+    default: break
+    }
+    if !changes.isEmpty {
+        try level.applyLevelEdits(changes)
+        var root = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        var edits = try #require(root["editable"] as? [String: String])
+        for (key, value) in changes { edits[key] = String(value) }
+        root["editable"] = edits
+        try check(file.applyingJSON(JSONSerialization.data(withJSONObject: root)).serialized() == level.serialized(), name)
+        let after = try LevelSave(level.serialized()).controls()
+        for (key, value) in changes { #expect(after.first { $0.id == key }?.value == value) }
+    }
+    try output(level.serialized(), "expanded-" + name)
+}
 private let extraNames = ["users.dat", "user1.dat", "user2.dat", "game1_3.v4", "game1_70.v4",
                           "game2_23.v4", "game2_27.v4", "game2_30.v4", "game2_35.v4", "game1_1.v4.json"]
 
@@ -112,7 +194,7 @@ func realRoundTripAdditional(_ name: String) throws {
 private func verifyActorLinks(_ original: LevelSave, _ fields: [LevelControl]) throws {
     let switches = fields.filter { $0.property == .helmetEquipped }
     let worn = switches.filter { $0.value == 1 }
-    try check(worn.count == 7 && switches.count == 9, "helmet coverage \(worn.count)/\(switches.count)")
+    try check(worn.count == 8 && switches.count == 10, "helmet coverage \(worn.count)/\(switches.count)")
     let ids = Set(worn.compactMap(\.objectID))
     let durability = fields.filter { $0.property == .helmetHP && ids.contains($0.objectID ?? 0) }
     let first = try #require(worn.first)

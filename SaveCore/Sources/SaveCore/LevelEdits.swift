@@ -11,6 +11,7 @@ public struct LevelControl: Identifiable, Sendable {
         case packetTicks, coinTimer, aquariumPhase
         case helmetEquipped, flightHP, bossSpawn, bossStomp, bossBungee
         case wakeTimer, potProtection, graveTimer, yetiTimer, boxTimer, ballCount, ballReload
+        case headAttack, pepperFuse, bungeeWait, bossSpit, specialDelay, imitateDelay, coinWindow
     }
     public let id: String
     public let property: Property
@@ -35,9 +36,10 @@ extension ObjectRecord {
 extension LevelSave {
     // UI and JSON use the same one-based lanes and columns. A coordinate
     // never maps to an isolated offset; validate the entire move first.
-    public func controls() throws -> [LevelControl] { try controls(extended: true) }
+    public func controls() throws -> [LevelControl] { try controls(version: 8) }
 
-    func controls(extended: Bool, expanded: Bool = true) throws -> [LevelControl] {
+    func controls(version: Int) throws -> [LevelControl] {
+        let extended = version >= 6, expanded = version >= 7, current = version >= 8
         var result = [LevelControl]()
         func board(_ property: LevelControl.Property, _ key: BoardKey, _ bounds: ClosedRange<Int32>) {
             guard let field = try? body(.board)?.board.unique(key.rawValue), field.range.count == 4 else { return }
@@ -80,7 +82,7 @@ extension LevelSave {
         }
         let lawn = try? MoveBoard(self)
         let animations = Set((try? body(.reanimations)?.objects.filter(\.isActive).compactMap(\.id)) ?? [])
-        let bodies = try? uniqueBodies()
+        let bodies = try? uniqueBodies(includeHeads: current)
         let hasBrains = (try? body(.gridItems)?.objects.contains {
             try $0.isActive && $0.attributes()["mGridItemType"] == .signed(12)
         }) ?? true
@@ -116,11 +118,20 @@ extension LevelSave {
                 if extended, let animation = bodies?[bodyID] {
                     if plant && !hasBrains {
                         try Self.plantTimers(f, add, expanded: expanded)
+                        if current { try Self.plantDelays(f, add) }
                     } else if !plant {
+                        var headDefinition: Int32?
+                        if current, case .unsigned(let headID) = f["mSpecialHeadReanimID"],
+                           let head = bodies?[headID], let attrs = try? head.attributes(),
+                           case .float(let rate) = attrs["mAnimRate"], rate.isFinite, rate >= 0,
+                           case .signed(let def) = attrs["mDefinition"], attrs["mReanimationType"] == .signed(def) {
+                            headDefinition = def
+                        }
                         if expanded {
-                            try Self.equipmentOptions(f, animation, add)
+                            try Self.equipmentOptions(f, animation, add, current: current)
                             try Self.specialTimers(f, animation, add)
                         }
+                        if current { try Self.actionDelays(f, animation, headDefinition, add) }
                         if let gear = try animation.damagedGear(f, shield: true),
                            case .signed(let hp) = f["mShieldHealth"] {
                             try add(.shieldHP, hp, 1...gear.maximum, "mShieldHealth")
@@ -129,7 +140,8 @@ extension LevelSave {
                            case .signed(let hp) = f["mHelmHealth"] {
                             try add(.helmetHP, hp, 1...gear.maximum, "mHelmHealth")
                         }
-                        try Self.zombieOptions(f, animation, add, expanded: expanded)
+                        try Self.zombieOptions(f, animation, add, expanded: expanded,
+                                               current: current, head: headDefinition)
                     }
                 }
                 guard let lawn, let x = lawn.movable(record, actor, f) else { continue }
@@ -231,6 +243,16 @@ extension LevelSave {
                     flags[tail.range.lowerBound + flag.offset] = UInt8(mind)
                 }
                 try anim.syncSpeed(f, edits, &words)
+                // Zombie::ApplyButter also pauses the independent ZomBotany head.
+                // Keep the existing one-tick minimum so RemoveButter can resume it.
+                if edits[.butterTicks] != nil, case .signed(let species) = f["mZombieType"],
+                   [26,27,28,29,31].contains(species) {
+                    guard case .unsigned(let id) = f["mSpecialHeadReanimID"], let head = bodies[id],
+                          let base = try head.fields.unique(1),
+                          let rate = Layouts.reanimation.first(where: { $0.name == "mAnimRate" }),
+                          case .float = try rate.decode(base) else { throw SaveError.invalid("head") }
+                    words[base.range.lowerBound + rate.offset] = 0
+                }
             }
         }
         try patchWords(words, flags: flags)
