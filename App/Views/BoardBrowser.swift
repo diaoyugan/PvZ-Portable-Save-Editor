@@ -53,7 +53,7 @@ struct BoardBrowser: View {
                     }
                     if !garden, preview.rows > 0, preview.columns > 0,
                        let background = preview.background, (0...5).contains(background) || background == 8 {
-                        board(preview, roof: background == 4 || background == 5)
+                        board(preview, roof: preview.isRoof)
                     } else { Text("noGrid") }
                 } else if tab == 3 {
                     if case .level(let level) = entry.save {
@@ -150,12 +150,16 @@ struct BoardBrowser: View {
                 rows(groups[cell] ?? [])
             } header: {
                 let r = cell / model.columns, c = cell % model.columns
-                Text(verbatim: "\(r + 1), \(c + 1) · " + gameName("tile", model.terrain(row: r, column: c) ?? -1))
+                Text(verbatim: "\(r + 1), \(c + 1) · " + terrainName(model.terrain(row: r, column: c) ?? -1, roof))
             }
         }
         if let other = groups[-1] {
             Section("outside") { rows(other) }
         }
+    }
+
+    private func terrainName(_ tile: Int32, _ roof: Bool) -> String {
+        roof && tile == 1 ? appText("roofTile") : gameName("tile", tile)
     }
 
     private func tile(_ key: Int, items: [Piece], terrain: Int32, roof: Bool, position: String) -> some View {
@@ -186,7 +190,7 @@ struct BoardBrowser: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: position + " · " + gameName("tile", terrain) + " · " +
+        .accessibilityLabel(Text(verbatim: position + " · " + terrainName(terrain, roof) + " · " +
             items.map(\.name).joined(separator: ", ")))
         .accessibilityAddTraits(key == cell ? .isSelected : [])
     }
@@ -304,7 +308,11 @@ private struct LevelDetail: View {
                         LabeledContent("actorID", value: String(piece.actor.id))
                         LabeledContent("health", value: "\(piece.actor.health) / \(piece.actor.maximum)")
                         if piece.kind == .zombies {
-                            armor("mHelm", "helmet")
+                            if item.fields.contains(where: { $0.property == .helmetHP }) {
+                                armor("mHelm", "helmetTotal")
+                            } else {
+                                armor("mHelm", "helmet")
+                            }
                             armor("mShield", "shield")
                             armor("mFlying", "flight")
                         }
@@ -316,7 +324,8 @@ private struct LevelDetail: View {
                             editor(field)
                         }
                     } footer: {
-                        if item.piece != nil { Text("moveHint") }
+                        if item.fields.contains(where: { $0.property == .helmetHP }) { Text("helmetHint") }
+                        else if item.piece != nil { Text("moveHint") }
                         else { Text("counterHint") }
                     }
                 } else { Text("readOnly") }

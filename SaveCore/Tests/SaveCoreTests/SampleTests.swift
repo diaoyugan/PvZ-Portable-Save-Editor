@@ -8,6 +8,75 @@ private let samples = URL(fileURLWithPath: #filePath)
     .appendingPathComponent("Samples/0.3.2")
 private let present = FileManager.default.fileExists(atPath: samples.path)
 private let names = ["users.dat", "user1.dat", "game1_1.v4", "game1_26.v4", "game1_70.v4"]
+private let extra = samples.deletingLastPathComponent().appendingPathComponent("Additional")
+private let extraNames = ["users.dat", "user1.dat", "user2.dat", "game1_3.v4", "game1_70.v4",
+                          "game2_23.v4", "game2_27.v4", "game2_30.v4", "game2_35.v4", "game1_1.v4.json"]
+
+@Test(.enabled(if: FileManager.default.fileExists(atPath: extra.path), "Private fixtures not installed"),
+      arguments: extraNames)
+func realRoundTripAdditional(_ name: String) throws {
+    let source = try Data(contentsOf: extra.appendingPathComponent(name))
+    if name.hasSuffix(".json") {
+        let old = try SaveFile(json: source)
+        try check(old.applyingJSON(old.exportJSON()).serialized() == old.serialized(), "legacy export")
+        let other = try SaveFile(Data(contentsOf: samples.appendingPathComponent("game1_1.v4")))
+        #expect(throws: SaveError.invalid("JSON source")) { try other.applyingJSON(source) }
+        return
+    }
+    let file = try SaveFile(source)
+    try check(file.serialized() == source, "additional round trip")
+    try check(file.applyingJSON(file.exportJSON()).serialized() == source, "additional JSON")
+    guard case .level(var level) = file else {
+        try output(file.serialized(), "extra-" + name)
+        return
+    }
+    try output(try level.comparisonData(), "fields-" + name)
+    let model = try BoardPreview(level)
+    if name == "game2_27.v4" || name == "game2_35.v4" {
+        #expect(model.isRoof)
+        #expect(try level.visibleLanes() == [1,1,1,1,1])
+        #expect(model.rows == 5 && model.columns == 9)
+        #expect(model.terrain(row: 4, column: 8) == 1)
+        #expect(model.terrain(row: 5, column: 0) == nil)
+    } else if name == "game1_3.v4" {
+        #expect(model.rows == 6 && !model.isRoof)
+        #expect(model.terrain(row: 2, column: 5) == 3)
+    }
+    let fields = try level.controls()
+    let helmets = fields.filter { $0.property == .helmetHP }
+    let count = name == "game2_27.v4" ? 8 : name == "game2_35.v4" ? 3 : 0
+    #expect(helmets.count == count)
+    var changes = [String: Int32]()
+    for helmet in helmets {
+        for bad in [0, helmet.bounds.lowerBound - 1, helmet.bounds.upperBound + 1] {
+            #expect(throws: SaveError.self) { try level.applyLevelEdits([helmet.id: bad]) }
+        }
+        changes[helmet.id] = helmet.value - 1
+    }
+    if name == "game1_3.v4" || name == "game2_27.v4" {
+        let roof = name == "game2_27.v4"
+        let pieces = try BoardPreview(level).pieces
+        let target = try #require(pieces.first { piece in
+            piece.kind == .plants && piece.actor.row == 0 && piece.column == (roof ? 1 : 0) &&
+            fields.contains(where: { field in field.property == .lane && field.objectID == piece.actor.id })
+        })
+        let path = "plants.\(target.actor.id)."
+        let invalid = roof ? [path + "column": Int32(7)] : [path + "lane": Int32(3)]
+        #expect(throws: SaveError.self) { try level.applyLevelEdits(invalid) }
+        changes[path + "lane"] = roof ? 2 : 6
+        changes[path + "column"] = roof ? 4 : 2
+    }
+    try check(level.serialized() == source, "rejected changes")
+    try level.applyLevelEdits(changes)
+    let updated = try level.controls()
+    for (key, n) in changes { #expect(updated.first { $0.id == key }?.value == n) }
+    var root = try #require(JSONSerialization.jsonObject(with: file.exportJSON()) as? [String: Any])
+    var edits = try #require(root["editable"] as? [String: String])
+    for (key, n) in changes { edits[key] = String(n) }
+    root["editable"] = edits
+    try check(file.applyingJSON(JSONSerialization.data(withJSONObject: root)).serialized() == level.serialized(), "additional edits")
+    try output(level.serialized(), "extra-" + name)
+}
 
 private func checkLevelEdits(_ original: LevelSave, _ name: String) throws {
     var level = original

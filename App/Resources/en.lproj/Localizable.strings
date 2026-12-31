@@ -472,9 +472,9 @@
 "helmet" = "Helmet (read only)";
 "shield" = "Shield (read only)";
 "flight" = "Flight gear (read only)";
-"moveHint" = "Position controls appear only for supported flat lawns and idle actors. Choose an empty tile. Unchanged X keeps its fraction. Timers use game ticks. Health affects the body only.";
+"moveHint" = "Moves require a compatible board. Use dry pool lanes. On roofs move only idle Melon-pults to empty pots within the first five columns. Unchanged X keeps its fraction. Timers use game ticks.";
 "counterHint" = "Countdowns use game ticks. Changing totals does not add or remove plants. After applying, return to the level to save or export.";
-"busyTile" = "The destination is occupied. Choose an empty tile.";
+"busyTile" = "Unavailable tile. Avoid occupied tiles and water. On roofs choose an empty pot in the first five columns.";
 "grid.0" = "None";
 "grid.1" = "Gravestone";
 "grid.2" = "Crater";
@@ -496,3 +496,7 @@
 "mowerState.1" = "Ready";
 "mowerState.2" = "Triggered";
 "mowerState.3" = "Squished";
+"helmetTotal" = "Helmet / maximum";
+"helmetHP" = "New helmet durability";
+"helmetHint" = "Stay in the current damage stage to keep the helmet appearance consistent. Lost helmets cannot be restored.";
+"roofTile" = "Roof";

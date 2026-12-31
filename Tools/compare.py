@@ -71,10 +71,44 @@ def level_values(v, doc):
     return result
 
 
+def compare_extra(directory, user, v4):
+    for path in sorted((SAMPLES.parent / "Additional").glob("*")):
+        if path.suffix not in (".dat", ".v4"):
+            continue
+        raw = path.read_bytes()
+        if path.name == "users.dat":
+            expected = user["write_index"](user["parse_index"](raw))
+        elif path.suffix == ".dat":
+            expected = user["write_details"](user["parse_details"](raw))
+        else:
+            doc = v4["parse_save_file"](raw)
+            actual = json.loads((directory / ("fields-" + path.name)).read_bytes())
+            require(level_values(v4, doc) == {k: base64.b64decode(v) for k, v in actual.items()}, path.name)
+            s = doc["sections"]
+            for zombie in s["zombies"]:
+                if zombie["helm_health"] > 0:
+                    zombie["helm_health"] -= 1
+            if path.name in ("game1_3.v4", "game2_27.v4"):
+                roof = path.name == "game2_27.v4"
+                seed = "SEED_MELONPULT" if roof else "SEED_SUNFLOWER"
+                obj = next(a for a in s["plants"] if a["seed_type"] == seed
+                           and a["row"] == 0 and a["col"] == int(roof))
+                obj["row"], obj["col"] = (1, 3) if roof else (5, 1)
+                obj["advanced"]["start_row"] = obj["row"]
+                if roof:
+                    obj["advanced"]["gameobject"].update(x=280, y=195, render_order=312525)
+                else:
+                    obj["advanced"]["gameobject"].update(x=120, y=505, render_order=352685)
+            expected = v4["write_save_file"](doc, [])
+        require(expected == (directory / ("extra-" + path.name)).read_bytes(), path.name)
+        print(f"Additional {path.name} OK")
+
+
 def compare(directory):
     lock = dict(line.split("=", 1) for line in (ROOT / "Tools/upstream.lock").read_text().splitlines())
     user = converter("user", lock["user_converter_revision"])
     v4 = converter("v4", lock["revision"])
+    compare_extra(directory, user, v4)
     index = user["parse_index"]((SAMPLES / "users.dat").read_bytes())
     require(user["write_index"](index) == (directory / "users.dat").read_bytes(), "index")
     original = user["parse_details"]((SAMPLES / "user1.dat").read_bytes())

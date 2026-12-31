@@ -266,12 +266,16 @@ private struct LevelInfo: View {
                           value: String(background), table: nil))
                 }
             }
-            if case .integers(let rows) = try? level.value(.plantRow) {
+            if let rows = try? level.visibleLanes(), !rows.isEmpty {
                 let names = rows.map { row in
-                    AppLanguage.current.bundle.localizedString(forKey: "row.\(row)", value: String(row), table: nil)
+                    level.isRoof && row == 1 ? appText("roofTile") : gameName("row", row)
                 }
                 LabeledContent("terrain") {
-                    Text(verbatim: names.joined(separator: " · ")).multilineTextAlignment(.trailing)
+                    if Set(names).count == 1, let first = names.first {
+                        Text(verbatim: "\(first) × \(names.count)")
+                    } else {
+                        Text(verbatim: names.joined(separator: " · ")).multilineTextAlignment(.trailing)
+                    }
                 }
             }
             if let wave = value(.currentWave), let total = value(.numWaves) {

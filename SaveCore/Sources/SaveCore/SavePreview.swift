@@ -21,6 +21,22 @@ extension PlayerSave {
     }
 }
 
+extension LevelSave {
+    // PlantRow stores lane behavior. A normal lane can be on a roof.
+    // Hide only the reserved sixth lane, keeping the serialized grid stride.
+    public func visibleLanes() throws -> [Int32] {
+        guard case .integers(var lanes) = try value(.plantRow) else { return [] }
+        if case .signed(let scene) = try value(.background), [0, 1, 4, 5].contains(scene),
+           lanes.count == 6, lanes.last == 0 { lanes.removeLast() }
+        return lanes
+    }
+
+    public var isRoof: Bool {
+        guard case .signed(let scene) = try? value(.background) else { return false }
+        return scene == 4 || scene == 5
+    }
+}
+
 public struct BoardPreview: Sendable {
     public struct Piece: Identifiable, Sendable {
         public let kind: ChunkKind
@@ -63,17 +79,19 @@ public struct BoardPreview: Sendable {
     public let missing: Int
     public let rows, columns: Int
     public let background: Int32?
+    public let isRoof: Bool
     private let tiles: [Int32]
     private let stride: Int
 
     public init(_ level: LevelSave) throws {
         if case .signed(let n) = try level.value(.background) { background = n }
         else { background = nil }
-        var lanes = [Int32]()
-        if case .integers(let values) = try level.value(.plantRow) { lanes = values }
+        isRoof = level.isRoof
+        rows = try level.visibleLanes().count
+        if case .integers(let values) = try level.value(.plantRow) { stride = values.count }
+        else { stride = 0 }
         if case .integers(let values) = try level.value(.gridSquareType) { tiles = values }
         else { tiles = [] }
-        stride = lanes.count
         let width = stride > 0 && tiles.count % stride == 0 ? tiles.count / stride : 0
         columns = width
         var items = [Piece]()
@@ -86,12 +104,6 @@ public struct BoardPreview: Sendable {
         }
         pieces = items
         missing = skipped
-        // Standard lawns and roofs reserve a final inactive dirt lane.
-        if let background, [0, 1, 4, 5].contains(background), lanes.last == 0,
-           !items.contains(where: { Int($0.actor.row) == lanes.count - 1 }) {
-            lanes.removeLast()
-        }
-        rows = lanes.count
     }
 
     public func terrain(row: Int, column: Int) -> Int32? {

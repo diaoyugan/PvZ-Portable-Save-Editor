@@ -4,7 +4,7 @@
 public struct LevelControl: Identifiable, Sendable {
     public enum Property: String, Sendable {
         case skyTimer, sunsFallen, plantsEaten, plantsShoveled
-        case health, lane, column, pixelX, produceTimer, groanTimer, brainHealth
+        case health, lane, column, pixelX, produceTimer, groanTimer, brainHealth, helmetHP
     }
     public let id: String
     public let property: Property
@@ -45,13 +45,14 @@ extension LevelSave {
         board(.plantsEaten, .plantsEaten, 0...Int32.max)
         board(.plantsShoveled, .plantsShoveled, 0...Int32.max)
         // Board::UpdateSunSpawning uses min(950, 425 + 10 * count) + Rand(275).
-        if (try? value(.background)) == .signed(0),
+        if case .signed(let scene) = try? value(.background), scene == 0 || scene == 2,
            case .signed(let timer) = try? value(.sunCountDown), timer > 0 {
             board(.skyTimer, .sunCountDown, 1...1224)
             board(.sunsFallen, .numSunsFallen, 0...1_000_000)
         }
 
-        let lawn = try? FlatLawn(self)
+        let lawn = try? MoveBoard(self)
+        let animations = Set((try? body(.reanimations)?.objects.filter(\.isActive).compactMap(\.id)) ?? [])
         for kind in [ChunkKind.plants, .zombies, .gridItems] {
             guard let pool = try? body(kind) else { continue }
             for record in pool.objects where record.isActive {
@@ -76,8 +77,12 @@ extension LevelSave {
                 guard let actor = try record.actor(), actor.maximum > 0, actor.health > 0 else { continue }
                 let plant = kind == .plants
                 try add(.health, actor.health, 1...actor.maximum, plant ? "mPlantHealth" : "mBodyHealth")
+                guard case .unsigned(let bodyID) = f["mBodyReanimID"], animations.contains(bodyID) else { continue }
+                if !plant, let (hp, range) = Self.helmet(f) {
+                    try add(.helmetHP, hp, range, "mHelmHealth")
+                }
                 guard let lawn, let x = lawn.movable(record, actor, f) else { continue }
-                try add(.lane, actor.row + 1, 1...5)
+                try add(.lane, actor.row + 1, 1...lawn.rows)
                 if plant {
                     try add(.column, x + 1, 1...9)
                     if f["mSeedType"] == .signed(1), f["mLaunchRate"] == .signed(2500),
@@ -95,6 +100,23 @@ extension LevelSave {
         return result
     }
 
+    // Zombie::GetHelmDamageIndex and TakeHelmDamage. Crossing a threshold
+    // changes reanimation tracks, and reaching zero calls DropHelm.
+    private static func helmet(_ f: [String: FieldValue]) -> (Int32, ClosedRange<Int32>)? {
+        guard f["mZombiePhase"] == .signed(0), f["mHasHead"] == .flag(true),
+              case .signed(let hp) = f["mHelmHealth"], case .signed(let max) = f["mHelmMaxHealth"],
+              case .signed(let zombie) = f["mZombieType"], case .signed(let type) = f["mHelmType"],
+              hp > 0, hp <= max else { return nil }
+        switch (zombie, type, max) {
+        case (2, 1, 370), (4, 2, 1100), (7, 3, 1400): break
+        default: return nil
+        }
+        let low = max / 3, high = max * 2 / 3
+        if hp < low { return (hp, 1...(low - 1)) }
+        if hp < high { return (hp, low...(high - 1)) }
+        return (hp, high...max)
+    }
+
     public mutating func applyLevelEdits(_ changes: [String: Int32]) throws {
         guard !changes.isEmpty else { return }
         var remaining = changes
@@ -109,7 +131,7 @@ extension LevelSave {
         }
         guard remaining.isEmpty else { throw SaveError.invalid("level edit") }
         if !moves.isEmpty {
-            var lawn = try FlatLawn(self)
+            var lawn = try MoveBoard(self)
             for (kind, requests) in moves {
                 for record in try body(kind)?.objects ?? [] {
                     guard let id = record.id, let change = requests[id] else { continue }
@@ -121,44 +143,91 @@ extension LevelSave {
     }
 }
 
-private struct FlatLawn {
+private struct MoveBoard {
     private var occupied = Set<Int>()
     private let hasZombies: Bool
     private let hasPlants: Bool
-    private let animations: Set<UInt32>
+    private let pool, roof: Bool
+    private var pots = Set<Int>()
+    private var protected = Set<Int>()
+    var rows: Int32 { pool ? 6 : 5 }
+
+    private func plantY(_ col: Int32, _ row: Int32) -> Int32 {
+        if roof { return 70 + 85 * row + max(0, 5 - col) * 20 }
+        return 80 + (pool ? 85 : 100) * row
+    }
 
     init(_ level: LevelSave) throws {
         let preview = try BoardPreview(level)
-        guard preview.rows == 5, preview.columns == 9, preview.missing == 0,
-              preview.background == 0 || preview.background == 1,
-              try level.value(.plantRow) == .integers([1,1,1,1,1,0]),
+        pool = preview.background == 2
+        roof = preview.background == 4
+        guard preview.rows == (pool ? 6 : 5), preview.columns == 9, preview.missing == 0,
+              preview.background == 0 || preview.background == 1 || pool || roof,
+              try level.value(.plantRow) == .integers(pool ? [1,1,2,2,1,1] : [1,1,1,1,1,0]),
               let plants = try level.body(.plants)?.pool, let zombies = try level.body(.zombies)?.pool,
-              try level.body(.projectiles)?.pool?.activeCount == 0,
-              let effects = try level.body(.reanimations)?.objects,
+              let shots = try level.body(.projectiles)?.objects,
               let items = try level.body(.gridItems)?.objects else { throw SaveError.invalid("terrain") }
-        animations = Set(effects.filter(\.isActive).compactMap(\.id))
         hasZombies = zombies.activeCount > 0
         hasPlants = plants.activeCount > 0
-        for r in 0..<5 {
-            for c in 0..<9 where preview.terrain(row: r, column: c) != 1 { throw SaveError.invalid("tile") }
+        for shot in shots where shot.isActive {
+            guard roof, try shot.attributes()["mProjectileType"] == .signed(3) else {
+                throw SaveError.invalid("projectile")
+            }
+        }
+        for r in 0..<preview.rows {
+            let water = pool && (2...3).contains(r)
+            for c in 0..<9 {
+                guard preview.terrain(row: r, column: c) == (water ? 3 : 1) else { throw SaveError.invalid("tile") }
+                if water { occupied.insert(r * 10 + c) }
+            }
         }
         for item in items where item.isActive {
             let fields = try item.attributes()
             guard case .signed(let x) = fields["mGridX"], case .signed(let y) = fields["mGridY"],
                   fields["mGridItemType"] == .signed(4) || fields["mGridItemType"] == .signed(5)
             else { throw SaveError.invalid("special board") }
-            guard (0...9).contains(x), (0..<5).contains(y) else { throw SaveError.invalid("portal") }
+            guard !pool, !roof, (0...9).contains(x), (0..<5).contains(y) else { throw SaveError.invalid("portal") }
             occupied.insert(Int(y) * 10 + Int(x))
         }
+        if roof {
+            for zombie in try level.body(.zombies)?.objects ?? [] where zombie.isActive {
+                let f = try zombie.attributes()
+                guard f["mTargetPlantID"] == .unsigned(0), f["mIsEating"] == .flag(false),
+                      case .float(let x) = f["mPosX"], x >= 640, x < 800 else {
+                    throw SaveError.invalid("roof combat")
+                }
+            }
+            for plant in try level.body(.plants)?.objects ?? [] where plant.isActive {
+                let f = try plant.attributes()
+                guard f["mDead"] == .flag(false), f["mSquished"] == .flag(false),
+                      f["mIsOnBoard"] == .flag(true), f["mOnBungeeState"] == .signed(0),
+                      case .signed(let hp) = f["mPlantHealth"], hp > 0,
+                      case .signed(let r) = f["mRow"], (0..<5).contains(r),
+                      case .signed(let c) = f["mPlantCol"], (0..<9).contains(c),
+                      f["mX"] == .signed(40 + c * 80), f["mY"] == .signed(plantY(c, r))
+                else { throw SaveError.invalid("roof plant") }
+                let cell = Int(r * 10 + c)
+                if f["mSeedType"] == .signed(33) {
+                    guard f["mState"] == .signed(0), pots.insert(cell).inserted else {
+                        throw SaveError.invalid("pot")
+                    }
+                } else if f["mSeedType"] == .signed(30) {
+                    protected.insert(cell)
+                }
+            }
+        }
         for piece in preview.pieces {
-            guard let col = piece.column, (0..<9).contains(col), (0..<5).contains(piece.actor.row)
+            guard let col = piece.column, (0..<9).contains(col), (0..<rows).contains(piece.actor.row)
             else { throw SaveError.invalid("piece") }
             let cell = Int(piece.actor.row) * 10 + col
             if case .plant(let seed) = piece.actor.species {
-                guard [1,21,23,39,44].contains(seed.rawValue), occupied.insert(cell).inserted
+                if roof && [30,33].contains(seed.rawValue) { continue }
+                let allowed: [Int32] = roof ? [4,23,31,39] : pool ? [1] : [1,21,23,39,44]
+                guard allowed.contains(seed.rawValue), occupied.insert(cell).inserted
                 else { throw SaveError.invalid("stack or special plant") }
             } else {
-                guard case .zombie(let type) = piece.actor.species, type.rawValue == 0 else {
+                guard !pool, case .zombie(let type) = piece.actor.species,
+                      type.rawValue == 0 || (roof && [2,4,7].contains(type.rawValue)) else {
                     throw SaveError.invalid("special zombie")
                 }
                 occupied.insert(cell)
@@ -168,10 +237,9 @@ private struct FlatLawn {
 
     func movable(_ record: ObjectRecord, _ actor: ObjectRecord.Actor, _ f: [String: FieldValue]) -> Int32? {
         let r = actor.row
-        guard (try? record.fields.unique(1)?.range.count) == 25,
-              case .unsigned(let bodyID) = f["mBodyReanimID"], animations.contains(bodyID) else { return nil }
+        guard (try? record.fields.unique(1)?.range.count) == 25 else { return nil }
         if record.kind == .plants {
-            guard !hasZombies, case .signed(let col) = f["mPlantCol"], (0..<9).contains(col),
+            guard !hasZombies || roof, case .signed(let col) = f["mPlantCol"], (0..<9).contains(col),
                   f["mStartRow"] == .signed(r), f["mState"] == .signed(0),
                   f["mSquished"] == .flag(false), f["mIsAsleep"] == .flag(false),
                   f["mIsOnBoard"] == .flag(true), f["mOnBungeeState"] == .signed(0),
@@ -180,11 +248,16 @@ private struct FlatLawn {
                   f["mTargetX"] == .signed(-1), f["mTargetY"] == .signed(-1),
                   f["mShootingCounter"] == .signed(0) else { return nil }
             let x = 40 + 80 * col
-            guard f["mX"] == .signed(x), f["mY"] == .signed(80 + 100 * r),
+            if roof {
+                let cell = Int(r * 10 + col)
+                guard col < 5, f["mSeedType"] == .signed(39), pots.contains(cell),
+                      !protected.contains(cell) else { return nil }
+            }
+            guard f["mX"] == .signed(x), f["mY"] == .signed(plantY(col, r)),
                   f["mRenderOrder"] == .signed(302805 + 10000 * r - x) else { return nil }
             return col
         }
-        guard !hasPlants, f["mZombiePhase"] == .signed(0), f["mZombieHeight"] == .signed(0),
+        guard !roof, !pool, !hasPlants, f["mZombiePhase"] == .signed(0), f["mZombieHeight"] == .signed(0),
               f["mHasHead"] == .flag(true), f["mIsEating"] == .flag(false),
               f["mBlowingAway"] == .flag(false), f["mMindControlled"] == .flag(false),
               f["mHasObject"] == .flag(false), f["mInPool"] == .flag(false),
@@ -209,8 +282,11 @@ private struct FlatLawn {
         let plant = record.kind == .plants
         let row = change[.lane].map { $0 - 1 } ?? actor.row
         let x = plant ? 40 + 80 * (change[.column].map { $0 - 1 } ?? old) : change[.pixelX] ?? old
-        let y = (plant ? 80 : 50) + 100 * row
+        let y = plant ? plantY((x - 40) / 80, row) : 50 + 100 * row
         let cell = Int(row * 10 + min(8, (x - 40) / 80))
+        if roof && (x >= 440 || !pots.contains(cell) || protected.contains(cell)) {
+            throw SaveError.invalid("occupied")
+        }
         let sameTile = !plant && row == actor.row && min(8, (old - 40) / 80) == min(8, (x - 40) / 80)
         guard sameTile || occupied.insert(cell).inserted else { throw SaveError.invalid("occupied") }
         func put(_ key: String, _ value: Int32) throws {

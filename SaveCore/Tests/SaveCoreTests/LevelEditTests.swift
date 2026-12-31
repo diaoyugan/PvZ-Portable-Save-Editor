@@ -2,6 +2,25 @@ import Foundation
 import Testing
 @testable import SaveCore
 
+@Test func roofAndPoolUseDifferentLaneCounts() throws {
+    for scene: UInt32 in [0, 1, 2, 3, 4, 5] {
+        let pool = scene == 2 || scene == 3
+        let lanes: [UInt32] = pool ? [1,1,2,2,1,1] : [1,1,1,1,1,0]
+        var data = Data()
+        for n in lanes { data.appendLE(n) }
+        var board = tlv(25, word(scene)) + tlv(11, data)
+        var tiles = Data()
+        for i in 0..<54 { tiles.appendLE(UInt32(i)) }
+        board += tlv(2, tiles)
+        let level = try LevelSave(levelFile(chunk(1, blob(board))))
+        let model = try BoardPreview(level)
+        #expect(model.isRoof == (scene == 4 || scene == 5))
+        #expect(model.rows == (pool ? 6 : 5))
+        #expect(model.columns == 9)
+        #expect(model.terrain(row: 4, column: 8) == 52)
+    }
+}
+
 @Test func levelEditLimitsAndAtomicity() throws {
     let unknown = tlv(990, Data([1, 2, 3]))
     let extra = tlv(991, Data([0, 255]))
