@@ -1,5 +1,6 @@
 // PvZ-Portable 0.3.2 numeric mappings. Keep unknown disk values in GameValue.
-// Source identifiers: Zhou Qiankang, LGPL-3.0-or-later (see docs/upstream.md).
+// Source identifiers: Zhou Qiankang, LGPL-3.0-or-later.
+// https://github.com/wszqkzqk/PvZ-Portable/blob/0.3.2/src/ConstEnums.h
 public struct GameValue<Kind: RawRepresentable>: Sendable where Kind.RawValue == Int32 {
     public let rawValue: Int32
     public var known: Kind? { Kind(rawValue: rawValue) }

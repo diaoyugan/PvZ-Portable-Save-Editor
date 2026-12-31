@@ -1,4 +1,5 @@
-// Disk layout from SaveGame.cpp (0.3.2), indexed in docs/v4-save-fields.md.
+// PvZ-Portable disk layout: Zhou Qiankang, LGPL-3.0-or-later.
+// https://github.com/wszqkzqk/PvZ-Portable/blob/0.3.2/src/Lawn/System/SaveGame.cpp
 public enum BoardKey: UInt32, CaseIterable, Sendable {
     case paused = 1
     case gridSquareType = 2

@@ -1,5 +1,11 @@
 /PvZ-Portable/
 /Samples/
+/docs/compatibility.md
+/docs/game-enums.md
+/docs/save-format.md
+/docs/upstream.md
+/docs/user-save-fields.md
+/docs/v4-save-fields.md
 /userdata/
 userdata*.zip
 *.dat
