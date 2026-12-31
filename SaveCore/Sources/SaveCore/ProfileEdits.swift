@@ -42,6 +42,25 @@ extension PlayerSave {
     public static let editablePurchases = Array(0...8) + shopFlags + shopCounts.keys.sorted()
     public static let challengeModes = (1...70).filter { RecordRule.forMode($0) != nil }
 
+    // StoreScreen::PurchaseItem, Challenge::TreeOfWisdomGetSize (mode 50).
+    // Leave room for subsequent in-game growth in the signed counter.
+    public static let treeLimit = countLimit
+    public var treeHeight: UInt32 { challenges[49] }
+    public var ownsTree: Bool { purchases[27] != 0 }
+
+    public mutating func setTreeHeight(_ feet: UInt32) throws {
+        guard feet <= Self.treeLimit, purchases[27] <= 1 else { throw SaveError.outOfRange("tree") }
+        try editBytes {
+            try $0.writeLE(UInt32(feet == 0 ? 0 : 1), at: 416 + 27 * 4)
+            try $0.writeLE(feet, at: 16 + 49 * 4)
+        }
+    }
+
+    public mutating func resetMarigold(_ slot: Int) throws {
+        guard (10...12).contains(slot) else { throw SaveError.invalid("marigold") }
+        try editBytes { try $0.writeLE(UInt32(0), at: 416 + slot * 4) }
+    }
+
     mutating func editBytes(_ edit: (inout Data) throws -> Void) throws {
         var data = serialized()
         try edit(&data)

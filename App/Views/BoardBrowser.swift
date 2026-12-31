@@ -46,6 +46,12 @@ struct BoardBrowser: View {
                 if preview.missing > 0 { Text("missingPieces").foregroundStyle(.secondary) }
                 if tab == 0 {
                     let stats = controls.filter { $0.kind == .board }
+                    let packets = controls.filter { $0.kind == .seedPackets }
+                    if !packets.isEmpty {
+                        Button("packetTicks", systemImage: "hourglass") {
+                            selection = LevelSelection(title: appText("packetTicks"), fields: packets)
+                        }
+                    }
                     if !stats.isEmpty {
                         Button("levelStats", systemImage: "timer") {
                             selection = LevelSelection(title: appText("levelStats"), fields: stats)
@@ -313,7 +319,9 @@ private struct LevelDetail: View {
                             } else {
                                 armor("mHelm", "helmet")
                             }
-                            armor("mShield", "shield")
+                            if item.fields.contains(where: { $0.property == .shieldHP }) {
+                                armor("mShield", "shieldTotal")
+                            } else { armor("mShield", "shield") }
                             armor("mFlying", "flight")
                         }
                     }
@@ -324,9 +332,19 @@ private struct LevelDetail: View {
                             editor(field)
                         }
                     } footer: {
-                        if item.fields.contains(where: { $0.property == .helmetHP }) { Text("helmetHint") }
-                        else if item.piece != nil { Text("moveHint") }
-                        else { Text("counterHint") }
+                        VStack(alignment: .leading, spacing: 5) {
+                            if let helmet = item.fields.first(where: { $0.property == .helmetHP }) {
+                                if case .signed(let limit) = item.attributes["mHelmMaxHealth"],
+                                   helmet.bounds == 1...limit {
+                                    Text("linkedHelmetHint")
+                                } else { Text("helmetHint") }
+                            }
+                            if item.fields.contains(where: { $0.property == .iceTicks }) { Text("statusHint") }
+                            if item.fields.contains(where: { $0.property == .lane }) { Text("moveHint") }
+                            else if item.fields.first?.kind == .seedPackets { Text("packetHint") }
+                            else if item.piece == nil { Text("counterHint") }
+                            else { Text("actorTimerHint") }
+                        }
                     }
                 } else { Text("readOnly") }
                 if let problem { Text(verbatim: problem).foregroundStyle(.red) }
@@ -357,11 +375,15 @@ private struct LevelDetail: View {
     }
 
     private func editor(_ field: LevelControl) -> some View {
-        let name = LocalizedStringKey(field.property == .health ? "newHealth" : field.property.rawValue)
+        let title = field.packetSeed.map { "seed.\($0)" } ?? (field.property == .health ? "newHealth" : field.property.rawValue)
+        let name = LocalizedStringKey(title)
         let value = Binding<String>(get: { input[field.id] ?? String(field.value) },
                                     set: { input[field.id] = $0; problem = nil })
         return VStack(alignment: .leading) {
-            if field.property == .lane || field.property == .column {
+            if field.property == .hypnotized {
+                Toggle(name, isOn: Binding(get: { value.wrappedValue == "1" },
+                                          set: { value.wrappedValue = $0 ? "1" : "0" }))
+            } else if field.property == .lane || field.property == .column {
                 Picker(name, selection: value) {
                     ForEach(Array(field.bounds), id: \.self) { n in
                         Text(verbatim: String(n)).tag(String(n))
@@ -376,6 +398,12 @@ private struct LevelDetail: View {
                     .font(.caption)
                     .foregroundStyle(Int32(value.wrappedValue).map(field.bounds.contains) == true
                                      ? Color.secondary : Color.red)
+                if field.property == .helmetHP || field.property == .shieldHP,
+                   case .signed(let limit) = item.attributes[field.property == .shieldHP ? "mShieldMaxHealth" : "mHelmMaxHealth"],
+                   limit > 0, let hp = Int32(value.wrappedValue), field.bounds.contains(hp) {
+                    let index = hp < limit / 3 ? 2 : hp < Int32(Int64(limit) * 2 / 3) ? 1 : 0
+                    Text(verbatim: gameName("helmetStage", index)).font(.caption)
+                }
             }
         }
     }

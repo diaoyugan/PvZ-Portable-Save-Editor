@@ -92,6 +92,7 @@ func explanation(_ error: Error) -> String {
     case SaveError.invalid("garden"): return appText("gardenRule")
     case SaveError.invalid("plant"): return appText("potRule")
     case SaveError.invalid("zen board"): return appText("savedGarden")
+    case SaveError.invalid("tree board"): return appText("savedTree")
     case SaveError.outOfRange("timestamp"): return appText("timeRule")
     case SaveError.truncated: return appText("truncated")
     case SaveError.ambiguous: return appText("ambiguous")

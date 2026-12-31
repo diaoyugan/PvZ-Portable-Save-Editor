@@ -41,6 +41,11 @@ enum SaveOperations {
                         throw Disk.Failure.exportOnly
                     }
                     guard try Disk.read(local) == original else { throw Disk.Failure.changed }
+                    if case .player(let before) = source.save, case .player(let after) = draft.save,
+                       let id = source.playerID, before.treeHeight != after.treeHeight || before.ownsTree != after.ownsTree {
+                        let tree = local.deletingLastPathComponent().appendingPathComponent("game\(id)_50.v4")
+                        if FileManager.default.fileExists(atPath: tree.path) { throw SaveError.invalid("tree board") }
+                    }
                     // A saved Zen board can reference potted plants by array index.
                     if case .player(let before) = source.save, case .player(let after) = draft.save,
                        let id = source.playerID,

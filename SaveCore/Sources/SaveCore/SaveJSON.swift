@@ -11,12 +11,12 @@ private struct Snapshot: Codable {
     let editable: [String: String]
     let gardenCommands: [[String: String]]?
 
-    init(_ file: SaveFile, legacy: Bool = false, version2: Bool = false) throws {
+    init(_ file: SaveFile, legacy: Bool = false, version2: Bool = false, extended: Bool = true) throws {
         if case .player = file, !legacy {
-            schema = version2 ? "SaveCore/2" : "SaveCore/3"
+            schema = version2 ? "SaveCore/2" : extended ? "SaveCore/5" : "SaveCore/3"
             gardenCommands = []
         } else if case .level = file, !legacy {
-            schema = "SaveCore/4"
+            schema = extended ? "SaveCore/6" : "SaveCore/4"
             gardenCommands = nil
         } else {
             schema = "SaveCore/1"
@@ -43,6 +43,12 @@ private struct Snapshot: Codable {
             if !legacy {
                 if version2 { edits["purchase.9"] = String(player.purchases[9]) }
                 else { edits["snailAction"] = "" }
+                if extended && !version2 {
+                    if player.purchases[27] <= 1 {
+                        edits["treeFeet"] = String(player.ownsTree ? player.treeHeight : 0)
+                    }
+                    for slot in 10...12 { edits["resetMarigold.\(slot)"] = "0" }
+                }
                 edits["level"] = String(player.level)
                 edits["completedAdventures"] = String(player.completedAdventures)
                 for key in PlayerSave.unlockFlags { edits["access.\(key)"] = String(player[key]) }
@@ -72,7 +78,7 @@ private struct Snapshot: Codable {
         case .level(let level):
             info["format"] = "level/1"
             if !legacy {
-                for control in try level.controls() { edits[control.id] = String(control.value) }
+                for control in try level.controls(extended: extended) { edits[control.id] = String(control.value) }
             }
             // Preserve duplicate fields and their order even if edits are ambiguous.
             for (i, chunk) in level.chunks.enumerated() where chunk.kind == .board {
@@ -105,7 +111,8 @@ private struct Snapshot: Codable {
         guard original.count <= Limits.file,
               originalCRC == String(CRC32.checksum(original)) else { throw SaveError.invalidJSON }
         let file = try SaveFile(original)
-        let reference = try Snapshot(file, legacy: schema == "SaveCore/1", version2: schema == "SaveCore/2")
+        let reference = try Snapshot(file, legacy: schema == "SaveCore/1", version2: schema == "SaveCore/2",
+                                     extended: schema == "SaveCore/5" || schema == "SaveCore/6")
         guard schema == reference.schema, (gardenCommands == nil) == (reference.gardenCommands == nil),
               reference.readOnly == readOnly, reference.editable.keys == editable.keys else {
             throw SaveError.invalidJSON
@@ -115,6 +122,16 @@ private struct Snapshot: Codable {
         case .index: return file
         case .player(var player):
             guard changes["purchase.9"] == nil else { throw SaveError.invalidJSON }
+            if let text = changes["treeFeet"] {
+                guard let height = UInt32(text), String(height) == text else { throw SaveError.invalidJSON }
+                try player.setTreeHeight(height)
+            }
+            for slot in 10...12 {
+                if let reset = changes["resetMarigold.\(slot)"] {
+                    guard reset == "1" else { throw SaveError.invalidJSON }
+                    try player.resetMarigold(slot)
+                }
+            }
             if let command = changes["snailAction"] {
                 guard let action = SnailAction(rawValue: command) else { throw SaveError.invalidJSON }
                 try player.editSnail(action)

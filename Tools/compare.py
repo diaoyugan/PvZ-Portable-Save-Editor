@@ -85,6 +85,29 @@ def compare_extra(directory, user, v4):
             actual = json.loads((directory / ("fields-" + path.name)).read_bytes())
             require(level_values(v4, doc) == {k: base64.b64decode(v) for k, v in actual.items()}, path.name)
             s = doc["sections"]
+            if path.name == "game1_3.v4":
+                for packet in s["seed_packets"]:
+                    if packet["refreshing"]:
+                        packet["refresh_counter"] = packet["refresh_time"]
+            if path.name == "game2_23.v4":
+                for z in s["zombies"]:
+                    z["advanced"].update(phase_counter=45, summon_counter=45)
+            if path.name == "game2_35.v4":
+                s["zombies"][0]["advanced"].update(phase_counter=75, boss_head_counter=75)
+            if path.name == "game2_27.v4":
+                for plant in s["plants"]:
+                    if plant["state"] == "STATE_MAGNETSHROOM_CHARGING":
+                        plant["advanced"]["state_countdown"] = 100
+                next(a for a in s["plants"] if a["seed_type"] == "SEED_MELONPULT"
+                     and not a["advanced"]["shooting_counter"])["advanced"]["launch_counter"] = 77
+                for maximum in (370, 1100):
+                    data = (directory / f"effects-{maximum}.v4").read_bytes()
+                    loaded = v4["parse_save_file"](data)
+                    z = next(z for z in loaded["sections"]["zombies"] if z["mind_controlled"])
+                    require((z["helm_max_health"], z["helm_health"], z["buttered_counter"],
+                             z["chilled_counter"], z["ice_trap_counter"]) == (maximum, 1, 400, 1900, 300),
+                            "helmet and statuses")
+                    require(v4["write_save_file"](loaded, []) == data, "animation preservation")
             for zombie in s["zombies"]:
                 if zombie["helm_health"] > 0:
                     zombie["helm_health"] -= 1
@@ -112,6 +135,10 @@ def compare(directory):
     index = user["parse_index"]((SAMPLES / "users.dat").read_bytes())
     require(user["write_index"](index) == (directory / "users.dat").read_bytes(), "index")
     original = user["parse_details"]((SAMPLES / "user1.dat").read_bytes())
+    tree = user["parse_details"]((directory / "tree.dat").read_bytes())
+    require(tree["purchases"].get(user["STORE_ITEM"][10], 0) == 0 and
+            tree["purchases"][user["STORE_ITEM"][27]] == 1 and
+            tree["challenge_records"][user["GAME_MODE"][50]] == 1000, "tree and marigold")
     require(user["write_details"](original) == (directory / "decoded-user1.dat").read_bytes(), "profile")
     original["values"]["coins"] = 12346 if original["values"]["coins"] == 12345 else 12345
     edited = (directory / "user1.dat").read_bytes()

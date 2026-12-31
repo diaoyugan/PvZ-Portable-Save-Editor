@@ -51,7 +51,9 @@ import Testing
     let source = levelFile(chunk(1, blob(board)))
     let file = try SaveFile(source)
     var root = try #require(JSONSerialization.jsonObject(with: file.exportJSON()) as? [String: Any])
-    #expect(root["schema"] as? String == "SaveCore/4")
+    #expect(root["schema"] as? String == "SaveCore/6")
+    root["schema"] = "SaveCore/4"
+    #expect(try file.applyingJSON(JSONSerialization.data(withJSONObject: root)).serialized() == source)
     root["schema"] = "SaveCore/1"
     #expect(throws: SaveError.self) { try file.applyingJSON(JSONSerialization.data(withJSONObject: root)) }
     root["editable"] = ["sun": "123"]

@@ -34,6 +34,8 @@ import Testing
     let edited = try save.applyingJSON(JSONSerialization.data(withJSONObject: root))
     #expect(try PlayerSave(edited.serialized()).ownsSnail)
     fields.removeValue(forKey: "snailAction")
+    fields.removeValue(forKey: "treeFeet")
+    for slot in 10...12 { fields.removeValue(forKey: "resetMarigold.\(slot)") }
     fields["purchase.9"] = "0"
     root["schema"] = "SaveCore/2"
     root["editable"] = fields

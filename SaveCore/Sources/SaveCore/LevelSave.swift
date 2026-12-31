@@ -88,9 +88,13 @@ public struct LevelSave: Sendable {
         try patchWords([offset: UInt32(bitPattern: value)])
     }
 
-    mutating func patchWords(_ words: [Int: UInt32]) throws {
-        guard !words.isEmpty else { return }
+    mutating func patchWords(_ words: [Int: UInt32], flags: [Int: UInt8] = [:]) throws {
+        guard !words.isEmpty || !flags.isEmpty else { return }
         var result = bytes
+        for (offset, flag) in flags {
+            guard (24..<(24 + payloadSize)).contains(offset), flag <= 1 else { throw SaveError.invalid("flag") }
+            result[offset] = flag
+        }
         for (offset, value) in words {
             guard offset >= 24, offset <= 24 + payloadSize - 4 else {
                 throw SaveError.invalid("payload offset")

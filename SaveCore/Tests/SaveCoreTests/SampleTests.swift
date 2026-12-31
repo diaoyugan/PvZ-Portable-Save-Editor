@@ -44,9 +44,40 @@ func realRoundTripAdditional(_ name: String) throws {
     }
     let fields = try level.controls()
     let helmets = fields.filter { $0.property == .helmetHP }
+    if name == "game2_27.v4" {
+        try verifyActorLinks(level, fields)
+    }
     let count = name == "game2_27.v4" ? 8 : name == "game2_35.v4" ? 3 : 0
     #expect(helmets.count == count)
     var changes = [String: Int32]()
+    if name == "game1_3.v4" {
+        let packets = fields.filter { $0.property == .packetTicks }
+        #expect(packets.count == 4)
+        #expect(packets.first?.value == 3137)
+        for packet in packets { changes[packet.id] = 1 }
+        #expect(throws: SaveError.self) { try level.applyLevelEdits(["packets.0.remaining": 1]) }
+    }
+    if name == "game2_23.v4" {
+        for key in [LevelControl.Property.driftTimer, .aquariumSun] {
+            let options = fields.filter { $0.property == key }
+            #expect(options.count == 2)
+            for option in options { changes[option.id] = 45 }
+        }
+        #expect(!fields.contains { $0.property == .hypnotized })
+    }
+    if name == "game2_35.v4" {
+        for key in [LevelControl.Property.bossPause, .bossHead] {
+            let option = try #require(fields.first { $0.property == key })
+            changes[option.id] = 75
+        }
+    }
+    if name == "game2_27.v4" {
+        let magnets = fields.filter { $0.property == .magnetTimer }
+        #expect(magnets.count == 4)
+        for item in magnets { changes[item.id] = 100 }
+        let attack = try #require(fields.first { $0.property == .attackTimer })
+        changes[attack.id] = 77
+    }
     for helmet in helmets {
         for bad in [0, helmet.bounds.lowerBound - 1, helmet.bounds.upperBound + 1] {
             #expect(throws: SaveError.self) { try level.applyLevelEdits([helmet.id: bad]) }
@@ -76,6 +107,43 @@ func realRoundTripAdditional(_ name: String) throws {
     root["editable"] = edits
     try check(file.applyingJSON(JSONSerialization.data(withJSONObject: root)).serialized() == level.serialized(), "additional edits")
     try output(level.serialized(), "extra-" + name)
+}
+
+private func verifyActorLinks(_ original: LevelSave, _ fields: [LevelControl]) throws {
+    for maximum: Int32 in [370, 1100] {
+        var draft = original
+        let helmet = try #require(fields.first { $0.property == .helmetHP && $0.bounds == 1...maximum })
+        let id = try #require(helmet.objectID)
+        let zombie = try #require(try draft.body(.zombies)?.objects.first { $0.id == id })
+        guard case .unsigned(let body) = try zombie.attributes()["mBodyReanimID"] else {
+            throw SaveError.invalid("body")
+        }
+        func animation(_ save: LevelSave) throws -> ObjectRecord {
+            try #require(try save.body(.reanimations)?.objects.first { $0.id == body })
+        }
+        let damaged: Int32 = maximum == 370 ? 265 : 268
+        for (hp, image) in [(maximum / 3 - 1, damaged + 1), (maximum / 3, damaged),
+                            (maximum * 2 / 3, Int32(879))] {
+            try draft.applyLevelEdits([helmet.id: hp])
+            let t = try animation(draft).track(at: maximum == 370 ? 40 : 41)
+            #expect(t?["mImageOverride"] == .signed(image))
+        }
+        try draft.applyLevelEdits([helmet.id: helmet.value])
+        try check(draft.serialized() == original.serialized(), "helmet reversal")
+        let path = "zombies.\(id)."
+        guard case .float(let speed) = try animation(original).attributes()["mAnimRate"] else {
+            throw SaveError.invalid("speed")
+        }
+        try draft.applyLevelEdits([path + "chillTicks": 700, path + "hypnotized": 1])
+        #expect(try animation(draft).attributes()["mAnimRate"] == .float(speed / 2))
+        try draft.applyLevelEdits([path + "chillTicks": 0, path + "hypnotized": 0])
+        try check(draft.serialized() == original.serialized(), "chill reversal")
+        try draft.applyLevelEdits([path + "iceTicks": 300, path + "butterTicks": 400,
+                                   path + "chillTicks": 1900, path + "hypnotized": 1, helmet.id: 1])
+        #expect(try animation(draft).attributes()["mAnimRate"] == .float(0))
+        #expect(throws: SaveError.self) { try draft.applyLevelEdits([path + "iceTicks": 0]) }
+        try output(draft.serialized(), "effects-\(maximum).v4")
+    }
 }
 
 private func checkLevelEdits(_ original: LevelSave, _ name: String) throws {
@@ -152,6 +220,10 @@ func realRoundTrip(_ name: String) throws {
         try check(index.entries.contains { $0.id == 1 }, "index link")
         try output(index.serialized(), name)
     case .player(var player):
+        var shop = player
+        try shop.setTreeHeight(1000)
+        try shop.resetMarigold(10)
+        try output(shop.serialized(), "tree.dat")
         var profile = player
         var snail = player
         if snail.ownsSnail { try snail.editSnail(.remove) }

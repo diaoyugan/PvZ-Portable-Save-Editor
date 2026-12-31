@@ -5,6 +5,10 @@ public struct LevelControl: Identifiable, Sendable {
     public enum Property: String, Sendable {
         case skyTimer, sunsFallen, plantsEaten, plantsShoveled
         case health, lane, column, pixelX, produceTimer, groanTimer, brainHealth, helmetHP
+        case attackTimer, magnetTimer, growthTimer, digestTimer, armTimer, reloadTimer
+        case chillTicks, iceTicks, butterTicks, hypnotized
+        case aquariumSun, driftTimer, bossHead, bossPause, shieldHP
+        case packetTicks
     }
     public let id: String
     public let property: Property
@@ -13,6 +17,7 @@ public struct LevelControl: Identifiable, Sendable {
     public let value: Int32
     public let bounds: ClosedRange<Int32>
     fileprivate let offset: Int?
+    public fileprivate(set) var packetSeed: Int32? = nil
 }
 
 private extension ObjectRecord {
@@ -28,7 +33,9 @@ private extension ObjectRecord {
 extension LevelSave {
     // UI and JSON use the same one-based lanes and columns. A coordinate
     // never maps to an isolated offset; validate the entire move first.
-    public func controls() throws -> [LevelControl] {
+    public func controls() throws -> [LevelControl] { try controls(extended: true) }
+
+    func controls(extended: Bool) throws -> [LevelControl] {
         var result = [LevelControl]()
         func board(_ property: LevelControl.Property, _ key: BoardKey, _ bounds: ClosedRange<Int32>) {
             guard let field = try? body(.board)?.board.unique(key.rawValue), field.range.count == 4 else { return }
@@ -51,8 +58,30 @@ extension LevelSave {
             board(.sunsFallen, .numSunsFallen, 0...1_000_000)
         }
 
+        // SeedPacket::Update activates on ++counter > time, not equality.
+        if extended, let packets = try? body(.seedPackets)?.objects,
+           let bank = try? body(.seedBank)?.objects.first?.attributes(),
+           case .signed(let active) = bank["mNumPackets"], (0...packets.count).contains(Int(active)) {
+            // V4 can serialize all ten slots even when only eight are in play.
+            for (i, packet) in packets.prefix(Int(active)).enumerated() {
+                guard let f = try? packet.attributes(), f["mIndex"] == .signed(Int32(i)),
+                      f["mActive"] == .flag(false), f["mRefreshing"] == .flag(true),
+                      f["mSlotMachineCountDown"] == .signed(0),
+                      case .signed(let seed) = f["mPacketType"], (0...47).contains(seed),
+                      case .signed(let time) = f["mRefreshTime"], (1...5000).contains(time),
+                      case .signed(let elapsed) = f["mRefreshCounter"], (0...time).contains(elapsed),
+                      let tail = try? packet.fields.unique(100), tail.range.count == 42 else { continue }
+                result.append(LevelControl(id: "packets.\(i).remaining", property: .packetTicks,
+                    kind: .seedPackets, objectID: nil, value: time + 1 - elapsed, bounds: 1...(time + 1),
+                    offset: try packet.address("mRefreshCounter"), packetSeed: seed))
+            }
+        }
         let lawn = try? MoveBoard(self)
         let animations = Set((try? body(.reanimations)?.objects.filter(\.isActive).compactMap(\.id)) ?? [])
+        let bodies = try? uniqueBodies()
+        let hasBrains = (try? body(.gridItems)?.objects.contains {
+            try $0.isActive && $0.attributes()["mGridItemType"] == .signed(12)
+        }) ?? true
         for kind in [ChunkKind.plants, .zombies, .gridItems] {
             guard let pool = try? body(kind) else { continue }
             for record in pool.objects where record.isActive {
@@ -79,13 +108,29 @@ extension LevelSave {
                 try add(.health, actor.health, 1...actor.maximum, plant ? "mPlantHealth" : "mBodyHealth")
                 guard case .unsigned(let bodyID) = f["mBodyReanimID"], animations.contains(bodyID) else { continue }
                 if !plant, let (hp, range) = Self.helmet(f) {
-                    try add(.helmetHP, hp, range, "mHelmHealth")
+                    let linked = extended ? try bodies?[bodyID]?.helmetTrack(f) : nil
+                    try add(.helmetHP, hp, linked.map { 1...$0.maximum } ?? range, "mHelmHealth")
+                }
+                if extended, let animation = bodies?[bodyID] {
+                    if plant && !hasBrains {
+                        try Self.plantTimers(f, add)
+                    } else if !plant {
+                        if let gear = try animation.damagedGear(f, shield: true),
+                           case .signed(let hp) = f["mShieldHealth"] {
+                            try add(.shieldHP, hp, 1...gear.maximum, "mShieldHealth")
+                        }
+                        if f["mHelmType"] == .signed(4), let gear = try animation.helmetTrack(f),
+                           case .signed(let hp) = f["mHelmHealth"] {
+                            try add(.helmetHP, hp, 1...gear.maximum, "mHelmHealth")
+                        }
+                        try Self.zombieOptions(f, animation, add)
+                    }
                 }
                 guard let lawn, let x = lawn.movable(record, actor, f) else { continue }
                 try add(.lane, actor.row + 1, 1...lawn.rows)
                 if plant {
                     try add(.column, x + 1, 1...9)
-                    if f["mSeedType"] == .signed(1), f["mLaunchRate"] == .signed(2500),
+                    if !extended, f["mSeedType"] == .signed(1), f["mLaunchRate"] == .signed(2500),
                        case .signed(let n) = f["mLaunchCounter"] {
                         try add(.produceTimer, n, 1...2500, "mLaunchCounter")
                     }
@@ -121,12 +166,20 @@ extension LevelSave {
         guard !changes.isEmpty else { return }
         var remaining = changes
         var words = [Int: UInt32]()
+        var flags = [Int: UInt8]()
+        var effects = [UInt32: [LevelControl.Property: Int32]]()
         var moves = [ChunkKind: [UInt32: [LevelControl.Property: Int32]]]()
         for c in try controls() {
             guard let n = remaining.removeValue(forKey: c.id) else { continue }
             guard c.bounds.contains(n) else { throw SaveError.outOfRange(c.id) }
             if n == c.value { continue }
-            if let offset = c.offset { words[offset] = UInt32(bitPattern: n) }
+            if let id = c.objectID, [.helmetHP, .shieldHP, .hypnotized, .chillTicks, .iceTicks, .butterTicks].contains(c.property) {
+                effects[id, default: [:]][c.property] = n
+            }
+            if c.property == .hypnotized { continue }
+            if let offset = c.offset {
+                words[offset] = UInt32(bitPattern: c.property == .packetTicks ? c.bounds.upperBound - n : n)
+            }
             else if let id = c.objectID { moves[c.kind, default: [:]][id, default: [:]][c.property] = n }
         }
         guard remaining.isEmpty else { throw SaveError.invalid("level edit") }
@@ -139,7 +192,30 @@ extension LevelSave {
                 }
             }
         }
-        try patchWords(words)
+        if !effects.isEmpty {
+            let bodies = try uniqueBodies()
+            for zombie in try body(.zombies)?.objects ?? [] {
+                guard let id = zombie.id, let edits = effects[id] else { continue }
+                let f = try zombie.attributes()
+                guard case .unsigned(let key) = f["mBodyReanimID"], let anim = bodies[key] else {
+                    throw SaveError.invalid("animation")
+                }
+                if let hp = edits[.helmetHP], let track = try anim.helmetTrack(f) {
+                    words[track.offset] = track.image(for: hp)
+                }
+                if let hp = edits[.shieldHP], let track = try anim.damagedGear(f, shield: true) {
+                    words[track.offset] = track.image(for: hp)
+                }
+                if let mind = edits[.hypnotized] {
+                    guard let tail = try zombie.fields.unique(100),
+                          let flag = ChunkKind.zombies.tailLayout.first(where: { $0.name == "mMindControlled" })
+                    else { throw SaveError.invalid("mind") }
+                    flags[tail.range.lowerBound + flag.offset] = UInt8(mind)
+                }
+                try anim.syncSpeed(f, edits, &words)
+            }
+        }
+        try patchWords(words, flags: flags)
     }
 }
 
