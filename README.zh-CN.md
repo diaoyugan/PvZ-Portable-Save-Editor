@@ -43,6 +43,23 @@ PvZ-Portable 支持多个平台。其他平台的存档在格式兼容的情况�
 
 不支持旧版关卡存档格式。
 
+### 平台适配计划
+
+本项目的长期目标是基于统一的 SaveCore，
+提供跨平台存档编辑器。
+
+- [x] iOS / iPadOS
+- [ ] Windows
+- [ ] Linux
+- [ ] Android
+
+欢迎社区贡献 macOS（由于本人没有可用于测试的 Mac 设备）及其他平台的移植版本。
+
+如果你有兴趣将编辑器移植至其他平台，
+欢迎提交 Issue 或 Pull Request。
+
+其他平台暂时没有明确的发布时间表。
+
 ## 安装
 
 从 GitHub Actions 构建产物或 Releases（如有）下载未签名的 IPA 文件。

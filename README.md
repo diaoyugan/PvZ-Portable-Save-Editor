@@ -43,6 +43,24 @@ PvZ-Portable 0.3.2 is the primary compatibility target. Compatibility with other
 
 Legacy level saves are not supported.
 
+### Platform roadmap
+
+The long-term goal is to provide a cross-platform save
+editor powered by a shared SaveCore.
+
+- [x] iOS / iPadOS
+- [ ] Windows
+- [ ] Linux
+- [ ] Android
+
+Ports to macOS (as I do not own a Mac for testing) and other platforms are welcome through community contributions.
+
+If you are interested in porting the editor to another
+platform, issues and pull requests are welcome.
+
+There is currently no fixed release schedule for
+additional platforms.
+
 ## Installation
 
 Download an unsigned IPA from the available GitHub Actions build artifacts or Releases, if available.
