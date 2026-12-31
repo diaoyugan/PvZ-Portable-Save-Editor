@@ -25,11 +25,15 @@ extension LevelSave {
         return result
     }
 
-    static func plantTimers(_ f: ActorAttributes, _ add: AddActorField) throws {
+    static func plantTimers(_ f: ActorAttributes, _ add: AddActorField, expanded: Bool = true) throws {
         guard case .signed(let seed) = f["mSeedType"], case .signed(let state) = f["mState"],
               f["mIsOnBoard"] == .flag(true), f["mSquished"] == .flag(false),
-              f["mIsAsleep"] == .flag(false), f["mOnBungeeState"] == .signed(0),
+              f["mOnBungeeState"] == .signed(0),
               f["mPottedPlantIndex"] == .signed(-1) else { return }
+        if expanded, f["mIsAsleep"] == .flag(true), case .signed(let wake) = f["mWakeUpCounter"] {
+            try add(.wakeTimer, wake, 1...100, "mWakeUpCounter")
+        }
+        guard f["mIsAsleep"] == .flag(false) else { return }
         // Let UpdatePotato, UpdateSunShroom, etc. perform the transitions.
         if case .signed(let time) = f["mStateCountdown"] {
             switch (seed, state) {
@@ -38,12 +42,21 @@ extension LevelSave {
             case (6, 13): try add(.digestTimer, time, 1...4000, "mStateCountdown")
             case (31, 27): try add(.magnetTimer, time, 1...1500, "mStateCountdown")
             case (47, 35): try add(.reloadTimer, time, 1...3000, "mStateCountdown")
+            case (33,47), (16,48):
+                if expanded { try add(.potProtection, time, 1...100, "mStateCountdown") }
+            case (11,9):
+                if expanded { try add(.graveTimer, time, 1...400, "mStateCountdown") }
             default: break
             }
         }
         guard case .signed(let rate) = f["mLaunchRate"], case .signed(let n) = f["mLaunchCounter"],
               f["mShootingCounter"] == .signed(0) else { return }
-        if rate == 2500 && (([1,41].contains(seed) && state == 0) || (seed == 9 && [23,25].contains(state))) {
+        if expanded && rate == 2500 && seed == 38 && state == 0 {
+            try add(.coinTimer, n, 1...rate, "mLaunchCounter")
+        } else if expanded && rate == 150 && ((seed == 26 && [30,32].contains(state)) ||
+                    ([13,43].contains(seed) && state == 0)) {
+            try add(.attackTimer, n, 1...rate, "mLaunchCounter")
+        } else if rate == 2500 && (([1,41].contains(seed) && state == 0) || (seed == 9 && [23,25].contains(state))) {
             try add(.produceTimer, n, 1...rate, "mLaunchCounter")
         } else if state == 0 && ((rate == 300 && [32,34,39,44].contains(seed)) ||
                     (rate == 150 && [0,5,7,8,10,18,24,28,29,40].contains(seed)) ||
@@ -52,7 +65,36 @@ extension LevelSave {
         }
     }
 
-    static func zombieOptions(_ f: ActorAttributes, _ animation: ObjectRecord, _ add: AddActorField) throws {
+    static func specialTimers(_ f: ActorAttributes, _ animation: ObjectRecord, _ add: AddActorField) throws {
+        guard case .signed(let type) = f["mZombieType"], case .signed(let phase) = f["mZombiePhase"],
+              case .signed(let def) = try animation.attributes()["mReanimationType"],
+              f["mHasHead"] == .flag(true) else { return }
+        func timer(_ property: ActorProperty, _ name: String, _ limit: Int32) throws {
+            if case .signed(let n) = f[name] { try add(property, n, 1...limit, name) }
+        }
+        switch (type, phase, def) {
+        case (25,79...89,74):
+            try timer(.bossSpawn, "mSummonCounter", 550)
+            try timer(.bossStomp, "mBossStompCounter", 6500)
+            try timer(.bossBungee, "mBossBungeeCounter", 6500)
+            if phase != 88 { try timer(.bossHead, "mBossHeadCounter", 5000) }
+        case (11,63,65), (11,65,65), (11,66,65):
+            try timer(.aquariumSun, "mSummonCounter", 1500)
+            try timer(.aquariumPhase, "mPhaseCounter", phase == 66 ? 200 : 1000)
+        case (19,0,94): try timer(.yetiTimer, "mPhaseCounter", 2000)
+        case (15,15,64):
+            // Spawn distance and speed determine this fuse. Only shorten it.
+            if case .signed(let n) = f["mPhaseCounter"], n > 1 { try add(.boxTimer, n, 1...n, "mPhaseCounter") }
+        case (22,68,67): try timer(.ballReload, "mPhaseCounter", 300)
+        case (22,0,67):
+            // The final four balls have separate visible tracks.
+            if case .signed(let n) = f["mSummonCounter"] { try add(.ballCount, n, 5...20, "mSummonCounter") }
+        default: break
+        }
+    }
+
+    static func zombieOptions(_ f: ActorAttributes, _ animation: ObjectRecord, _ add: AddActorField,
+                              expanded: Bool = true) throws {
         guard case .signed(let type) = f["mZombieType"], case .signed(let phase) = f["mZombiePhase"],
               case .signed(let timer) = f["mPhaseCounter"], f["mHasHead"] == .flag(true) else { return }
         let a = try animation.attributes()
@@ -66,10 +108,24 @@ extension LevelSave {
             try add(.bossHead, head, 1...5000, "mBossHeadCounter")
             try add(.bossPause, timer, 1...300, "mPhaseCounter")
         }
-        guard [0,2,4,7].contains(type), phase == 0, f["mZombieHeight"] == .signed(0),
-              a["mReanimationType"] == .signed(type == 7 ? 29 : 21),
-              f["mIsEating"] == .flag(false), f["mYuckyFace"] == .flag(false),
-              f["mLastPortalX"] == .signed(-1), f["mInPool"] == .flag(false),
+        guard case .signed(let definition) = a["mReanimationType"] else { return }
+        let basic = [0,2,4,7].contains(type) && phase == 0 && definition == (type == 7 ? 29 : 21)
+        if !basic {
+            guard expanded else { return }
+            // Stable on-board poses only. Omit shared dancer, vehicle, flight,
+            // boss, vault and transformation states.
+            switch (type, phase, definition) {
+            case (1,0,21), (3,11,54), (3,13,54), (5,29,30), (5,31,30),
+                 (6,0,21), (10,0,21), (11,57,65), (11,59,65), (11,61,65),
+                 (14,51,60), (14,55,60), (14,56,60), (15,15,64), (16,75,55),
+                 (17,37,58), (17,38,58), (18,0,61), (19,0,94), (19,91,94),
+                 (21,76,68), (21,0,68), (23,0,56), (24,0,57), (32,0,56): break
+            default: return
+            }
+        }
+        guard f["mZombieHeight"] == .signed(0), f["mYuckyFace"] == .flag(false),
+              case .flag(let eating) = f["mIsEating"], case .flag(let pool) = f["mInPool"],
+              expanded || (!eating && !pool && f["mLastPortalX"] == .signed(-1)),
               f["mTargetPlantID"] == .unsigned(0), f["mRelatedZombieID"] == .unsigned(0),
               f["mFollowerZombieID"] == .ids([0,0,0,0]), f["mBlowingAway"] == .flag(false),
               case .flag(let mind) = f["mMindControlled"],
@@ -78,10 +134,14 @@ extension LevelSave {
               case .signed(let butter) = f["mButteredCounter"], (0...400).contains(butter),
               case .float(let speed) = a["mAnimRate"], speed.isFinite,
               (ice > 0 || butter > 0) ? speed == 0 : speed > 0 else { return }
-        try add(.hypnotized, mind ? 1 : 0, 0...1, nil)
+        if !eating && f["mLastPortalX"] == .signed(-1) && ![19,23,32].contains(type) {
+            try add(.hypnotized, mind ? 1 : 0, 0...1, nil)
+        }
         try add(.chillTicks, chill, 0...2000, "mChilledCounter")
         // One tick lets the game run RemoveIceTrap/RemoveButter and restore the walk rate.
-        try add(.iceTicks, ice, (ice > 0 ? 1 : 0)...600, "mIceTrapCounter")
+        if !pool || ice <= 300 {
+            try add(.iceTicks, ice, (ice > 0 ? 1 : 0)...(pool ? 300 : 600), "mIceTrapCounter")
+        }
         try add(.butterTicks, butter, (butter > 0 ? 1 : 0)...400, "mButteredCounter")
     }
 }

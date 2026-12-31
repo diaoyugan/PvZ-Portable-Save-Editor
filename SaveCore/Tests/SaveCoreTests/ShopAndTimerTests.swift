@@ -64,7 +64,8 @@ import Testing
         "mStateCountdown": .signed(90)]
     let choices: [(Int32, Int32, ActorProperty, Int32)] = [
         (9,23,.growthTimer,12000), (4,0,.armTimer,1500), (6,13,.digestTimer,4000),
-        (31,27,.magnetTimer,1500), (47,35,.reloadTimer,3000)]
+        (31,27,.magnetTimer,1500), (47,35,.reloadTimer,3000),
+        (33,47,.potProtection,100), (16,48,.potProtection,100), (11,9,.graveTimer,400)]
     for (seed,state,key,limit) in choices {
         f["mSeedType"] = .signed(seed)
         f["mState"] = .signed(state)
@@ -76,5 +77,68 @@ import Testing
         #expect(fields == [key])
         f["mState"] = .signed(-1)
         try LevelSave.plantTimers(f) { _,_,_,_ in Issue.record("Unexpected state") }
+    }
+}
+
+private func animationFixture(_ definition: Int32) throws -> ObjectRecord {
+    var bytes = Data(count: 136)
+    try bytes.writeLE(definition, at: 0)
+    try bytes.writeLE(definition, at: 4)
+    try bytes.writeLE(Float(10).bitPattern, at: 12)
+    var budget = 100
+    let fields = try TLV.parse(BinaryReader(tlv(1, bytes)), budget: &budget)
+    return try ObjectRecord(kind: .reanimations, id: 65536, fields: fields)
+}
+
+@Test func statusControlsRespectPoseAndLinks() throws {
+    let body = try animationFixture(21)
+    var f: ActorAttributes = [
+        "mZombieType": .signed(6), "mZombiePhase": .signed(0), "mPhaseCounter": .signed(0),
+        "mHasHead": .flag(true), "mZombieHeight": .signed(0), "mYuckyFace": .flag(false),
+        "mIsEating": .flag(false), "mInPool": .flag(false), "mLastPortalX": .signed(-1),
+        "mTargetPlantID": .unsigned(0), "mRelatedZombieID": .unsigned(0),
+        "mFollowerZombieID": .ids([0,0,0,0]), "mBlowingAway": .flag(false),
+        "mMindControlled": .flag(false), "mChilledCounter": .signed(0),
+        "mIceTrapCounter": .signed(0), "mButteredCounter": .signed(0)]
+    func options(_ expanded: Bool = true) throws -> [ActorProperty: ClosedRange<Int32>] {
+        var options = [ActorProperty: ClosedRange<Int32>]()
+        try LevelSave.zombieOptions(f, body, { k,_,r,_ in options[k] = r }, expanded: expanded)
+        return options
+    }
+    #expect(try options(false).isEmpty)
+    #expect(try options().count == 4)
+    f["mIsEating"] = .flag(true)
+    #expect(try options()[.hypnotized] == nil)
+    f["mZombieType"] = .signed(10)
+    f["mInPool"] = .flag(true)
+    #expect(try options()[.iceTicks] == 0...300)
+    f["mRelatedZombieID"] = .unsigned(65537)
+    #expect(try options().isEmpty)
+    f["mRelatedZombieID"] = .unsigned(0)
+    f["mZombieType"] = .signed(8)
+    #expect(try options().isEmpty)
+}
+
+@Test func equipmentBoundsWithoutImageEvidence() throws {
+    let cases: [(Int32, Int32, Int32, String, Int32, Int32, ActorProperty)] = [
+        (6,0,21,"mShield",1,1100,.shieldHP), (5,29,30,"mShield",2,150,.shieldHP),
+        (21,76,68,"mShield",3,500,.shieldHP), (17,32,58,"mHelm",4,100,.helmetHP),
+        (27,0,21,"mHelm",8,1100,.helmetHP), (31,0,21,"mHelm",9,2200,.helmetHP),
+        (16,73,55,"mFlying",0,20,.flightHP)]
+    for (species,phase,definition,prefix,code,max,key) in cases {
+        let body = try animationFixture(definition)
+        for hp in [max, max / 2, 1] {
+            let f: ActorAttributes = ["mZombieType": .signed(species), "mZombiePhase": .signed(phase),
+                "mHasHead": .flag(true), prefix + "Type": .signed(code), prefix + "Health": .signed(hp),
+                prefix + "MaxHealth": .signed(max)]
+            var seen = [ActorProperty]()
+            try LevelSave.equipmentOptions(f, body) { property,n,range,_ in
+                #expect(n == hp)
+                let expected = key == .flightHP ? 1...max : LevelSave.damageBand(hp, max)
+                #expect(range == expected)
+                seen.append(property)
+            }
+            #expect(seen == [key])
+        }
     }
 }

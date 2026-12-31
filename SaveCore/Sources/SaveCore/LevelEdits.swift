@@ -8,7 +8,9 @@ public struct LevelControl: Identifiable, Sendable {
         case attackTimer, magnetTimer, growthTimer, digestTimer, armTimer, reloadTimer
         case chillTicks, iceTicks, butterTicks, hypnotized
         case aquariumSun, driftTimer, bossHead, bossPause, shieldHP
-        case packetTicks
+        case packetTicks, coinTimer, aquariumPhase
+        case helmetEquipped, flightHP, bossSpawn, bossStomp, bossBungee
+        case wakeTimer, potProtection, graveTimer, yetiTimer, boxTimer, ballCount, ballReload
     }
     public let id: String
     public let property: Property
@@ -20,7 +22,7 @@ public struct LevelControl: Identifiable, Sendable {
     public fileprivate(set) var packetSeed: Int32? = nil
 }
 
-private extension ObjectRecord {
+extension ObjectRecord {
     func address(_ name: String) throws -> Int {
         let base = Layouts.gameObject.first { $0.name == name }
         guard let member = base ?? kind.tailLayout.first(where: { $0.name == name }),
@@ -35,7 +37,7 @@ extension LevelSave {
     // never maps to an isolated offset; validate the entire move first.
     public func controls() throws -> [LevelControl] { try controls(extended: true) }
 
-    func controls(extended: Bool) throws -> [LevelControl] {
+    func controls(extended: Bool, expanded: Bool = true) throws -> [LevelControl] {
         var result = [LevelControl]()
         func board(_ property: LevelControl.Property, _ key: BoardKey, _ bounds: ClosedRange<Int32>) {
             guard let field = try? body(.board)?.board.unique(key.rawValue), field.range.count == 4 else { return }
@@ -107,14 +109,18 @@ extension LevelSave {
                 let plant = kind == .plants
                 try add(.health, actor.health, 1...actor.maximum, plant ? "mPlantHealth" : "mBodyHealth")
                 guard case .unsigned(let bodyID) = f["mBodyReanimID"], animations.contains(bodyID) else { continue }
-                if !plant, let (hp, range) = Self.helmet(f) {
+                if !plant, let (hp, range) = Self.helmet(f, expanded: expanded) {
                     let linked = extended ? try bodies?[bodyID]?.helmetTrack(f) : nil
                     try add(.helmetHP, hp, linked.map { 1...$0.maximum } ?? range, "mHelmHealth")
                 }
                 if extended, let animation = bodies?[bodyID] {
                     if plant && !hasBrains {
-                        try Self.plantTimers(f, add)
+                        try Self.plantTimers(f, add, expanded: expanded)
                     } else if !plant {
+                        if expanded {
+                            try Self.equipmentOptions(f, animation, add)
+                            try Self.specialTimers(f, animation, add)
+                        }
                         if let gear = try animation.damagedGear(f, shield: true),
                            case .signed(let hp) = f["mShieldHealth"] {
                             try add(.shieldHP, hp, 1...gear.maximum, "mShieldHealth")
@@ -123,7 +129,7 @@ extension LevelSave {
                            case .signed(let hp) = f["mHelmHealth"] {
                             try add(.helmetHP, hp, 1...gear.maximum, "mHelmHealth")
                         }
-                        try Self.zombieOptions(f, animation, add)
+                        try Self.zombieOptions(f, animation, add, expanded: expanded)
                     }
                 }
                 guard let lawn, let x = lawn.movable(record, actor, f) else { continue }
@@ -147,19 +153,25 @@ extension LevelSave {
 
     // Zombie::GetHelmDamageIndex and TakeHelmDamage. Crossing a threshold
     // changes reanimation tracks, and reaching zero calls DropHelm.
-    private static func helmet(_ f: [String: FieldValue]) -> (Int32, ClosedRange<Int32>)? {
+    private static func helmet(_ f: [String: FieldValue], expanded: Bool) -> (Int32, ClosedRange<Int32>)? {
         guard f["mZombiePhase"] == .signed(0), f["mHasHead"] == .flag(true),
               case .signed(let hp) = f["mHelmHealth"], case .signed(let max) = f["mHelmMaxHealth"],
               case .signed(let zombie) = f["mZombieType"], case .signed(let type) = f["mHelmType"],
               hp > 0, hp <= max else { return nil }
+        let scale: Int32 = expanded && f["mScaleZombie"] == .float(0.5) ? 4 : 1
         switch (zombie, type, max) {
         case (2, 1, 370), (4, 2, 1100), (7, 3, 1400): break
+        case (2, 1, 92), (4, 2, 275), (7, 3, 350): guard scale == 4 else { return nil }
         default: return nil
         }
+        return (hp, damageBand(hp, max))
+    }
+
+    static func damageBand(_ hp: Int32, _ max: Int32) -> ClosedRange<Int32> {
         let low = max / 3, high = max * 2 / 3
-        if hp < low { return (hp, 1...(low - 1)) }
-        if hp < high { return (hp, low...(high - 1)) }
-        return (hp, high...max)
+        if hp < low { return 1...(low - 1) }
+        if hp < high { return low...(high - 1) }
+        return high...max
     }
 
     public mutating func applyLevelEdits(_ changes: [String: Int32]) throws {
@@ -173,10 +185,10 @@ extension LevelSave {
             guard let n = remaining.removeValue(forKey: c.id) else { continue }
             guard c.bounds.contains(n) else { throw SaveError.outOfRange(c.id) }
             if n == c.value { continue }
-            if let id = c.objectID, [.helmetHP, .shieldHP, .hypnotized, .chillTicks, .iceTicks, .butterTicks].contains(c.property) {
+            if let id = c.objectID, [.helmetEquipped, .helmetHP, .shieldHP, .hypnotized, .chillTicks, .iceTicks, .butterTicks].contains(c.property) {
                 effects[id, default: [:]][c.property] = n
             }
-            if c.property == .hypnotized { continue }
+            if c.property == .hypnotized || c.property == .helmetEquipped { continue }
             if let offset = c.offset {
                 words[offset] = UInt32(bitPattern: c.property == .packetTicks ? c.bounds.upperBound - n : n)
             }
@@ -199,6 +211,12 @@ extension LevelSave {
                 let f = try zombie.attributes()
                 guard case .unsigned(let key) = f["mBodyReanimID"], let anim = bodies[key] else {
                     throw SaveError.invalid("animation")
+                }
+                if let equipped = edits[.helmetEquipped] {
+                    guard edits[.helmetHP] == nil, let gear = try anim.removableHelmet(f) else {
+                        throw SaveError.invalid("conflicting helmet changes")
+                    }
+                    try gear.setEquipped(equipped == 1, zombie, &words)
                 }
                 if let hp = edits[.helmetHP], let track = try anim.helmetTrack(f) {
                     words[track.offset] = track.image(for: hp)

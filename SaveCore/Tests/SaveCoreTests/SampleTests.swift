@@ -110,6 +110,24 @@ func realRoundTripAdditional(_ name: String) throws {
 }
 
 private func verifyActorLinks(_ original: LevelSave, _ fields: [LevelControl]) throws {
+    let switches = fields.filter { $0.property == .helmetEquipped }
+    let worn = switches.filter { $0.value == 1 }
+    try check(worn.count == 7 && switches.count == 9, "helmet coverage \(worn.count)/\(switches.count)")
+    let ids = Set(worn.compactMap(\.objectID))
+    let durability = fields.filter { $0.property == .helmetHP && ids.contains($0.objectID ?? 0) }
+    let first = try #require(worn.first)
+    let hp = try #require(durability.first { $0.objectID == first.objectID })
+    var copy = original
+    #expect(throws: SaveError.self) { try copy.applyLevelEdits([first.id: 0, hp.id: 1]) }
+    try check(copy.serialized() == original.serialized(), "conflict rollback")
+    try copy.applyLevelEdits(Dictionary(uniqueKeysWithValues: worn.map { ($0.id, 0) }))
+    try output(copy.serialized(), "stripped.v4")
+    let removed = try copy.controls().filter { $0.property == .helmetEquipped }
+    #expect(removed.count == switches.count)
+    #expect(removed.allSatisfy { $0.value == 0 })
+    try copy.applyLevelEdits(Dictionary(uniqueKeysWithValues: worn.map { ($0.id, 1) }))
+    try copy.applyLevelEdits(Dictionary(uniqueKeysWithValues: durability.map { ($0.id, $0.value) }))
+    try check(copy.serialized() == original.serialized(), "equipment reversal")
     for maximum: Int32 in [370, 1100] {
         var draft = original
         let helmet = try #require(fields.first { $0.property == .helmetHP && $0.bounds == 1...maximum })

@@ -95,6 +95,16 @@ def compare_extra(directory, user, v4):
             if path.name == "game2_35.v4":
                 s["zombies"][0]["advanced"].update(phase_counter=75, boss_head_counter=75)
             if path.name == "game2_27.v4":
+                stripped = (directory / "stripped.v4").read_bytes()
+                bare = v4["parse_save_file"](stripped)
+                changed = 0
+                for old, new in zip(s["zombies"], bare["sections"]["zombies"], strict=True):
+                    if old != new:
+                        require(old["zombie_type"] in ("ZOMBIE_PAIL", "ZOMBIE_TRAFFIC_CONE")
+                                and old["helm_health"] > 0 and new == dict(old, helm_type="HELMTYPE_NONE",
+                                                                         helm_health=0), "drop helmet")
+                        changed += 1
+                require(changed == 7 and v4["write_save_file"](bare, []) == stripped, "helmet batch")
                 for plant in s["plants"]:
                     if plant["state"] == "STATE_MAGNETSHROOM_CHARGING":
                         plant["advanced"]["state_countdown"] = 100

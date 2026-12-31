@@ -16,12 +16,18 @@ private extension BoardPreview.Piece {
     }
 }
 
+private struct BatchEdit: Identifiable {
+    let id: String
+    let changes: [String: Int32]
+}
+
 struct BoardBrowser: View {
     @Binding var entry: SaveEntry
     @State private var preview: BoardPreview?
     @State private var selection: LevelSelection?
     @State private var controls = [LevelControl]()
     @State private var confirmHeal = false
+    @State private var batch: BatchEdit?
     @State private var undo: LevelSave?
     @State private var tab = 0
     @State private var cell: Int?
@@ -69,6 +75,14 @@ struct BoardBrowser: View {
                     if !heal.isEmpty {
                         Button("healAll", systemImage: "heart") { confirmHeal = true }
                     }
+                    let actions = batches
+                    if !actions.isEmpty {
+                        Menu {
+                            ForEach(actions) { action in
+                                Button(LocalizedStringKey(action.id)) { batch = action }
+                            }
+                        } label: { Label("batchActors", systemImage: "checklist") }
+                    }
                     rows(preview.pieces.filter { $0.kind == selectedKind })
                 }
             } else if errorMessage == nil { ProgressView("reading") }
@@ -80,6 +94,16 @@ struct BoardBrowser: View {
                     catch { errorMessage = explanation(error) }
                 }
             }
+        }
+        .alert("applyBatch", isPresented: Binding(get: { batch != nil },
+            set: { if !$0 { batch = nil } }), presenting: batch) { action in
+            Button("apply") {
+                do { try apply(action.changes) } catch { errorMessage = explanation(error) }
+            }
+            Button("cancel", role: .cancel) {}
+        } message: { action in
+            let title = AppLanguage.current.bundle.localizedString(forKey: action.id, value: nil, table: nil)
+            Text(verbatim: "\(title) × \(action.changes.count)")
         }
         .confirmationDialog("healConfirm", isPresented: $confirmHeal, titleVisibility: .visible) {
             Button("healAll") {
@@ -102,6 +126,41 @@ struct BoardBrowser: View {
     }
 
     private var selectedKind: ChunkKind { tab == 1 ? .plants : .zombies }
+
+    private var batches: [BatchEdit] {
+        let plans: [(String, LevelControl.Property, Int32)] = tab == 1 ? [
+            ("fastAttack", .attackTimer, 1), ("fastProduce", .produceTimer, 1),
+            ("fastMagnet", .magnetTimer, 1)
+        ] : [
+            ("stripHelmets", .helmetEquipped, 0), ("restoreHelmets", .helmetEquipped, 1),
+            ("chillAll", .chillTicks, 1000), ("freezeAll", .iceTicks, 300),
+            ("butterAll", .butterTicks, 400), ("charmAll", .hypnotized, 1),
+            ("uncharmAll", .hypnotized, 0), ("clearChill", .chillTicks, 0),
+            ("clearFreeze", .iceTicks, 1), ("clearButter", .butterTicks, 1)
+        ]
+        var result = plans.compactMap { (name, key, value) -> BatchEdit? in
+            var changes = [String: Int32]()
+            for field in controls where field.kind == selectedKind && field.property == key &&
+                field.value != value && field.bounds.contains(value) {
+                if value == 1 && (key == .iceTicks || key == .butterTicks) && field.value == 0 { continue }
+                changes[field.id] = value
+            }
+            return changes.isEmpty ? nil : BatchEdit(id: name, changes: changes)
+        }
+        if selectedKind == .zombies {
+            for repair in [true, false] {
+                var changes = [String: Int32]()
+                for field in controls where [.helmetHP, .shieldHP, .flightHP].contains(field.property) {
+                    let value = repair ? field.bounds.upperBound : field.bounds.lowerBound
+                    if value != field.value { changes[field.id] = value }
+                }
+                if !changes.isEmpty {
+                    result.append(BatchEdit(id: repair ? "repairGear" : "weakenGear", changes: changes))
+                }
+            }
+        }
+        return result
+    }
 
     private var heal: [String: Int32] {
         var changes = [String: Int32]()
@@ -290,10 +349,23 @@ private struct LevelDetail: View {
     let apply: ([String: Int32]) throws -> Void
     @State private var input = [String: String]()
     @State private var problem: String?
+    @State private var confirmRemoval = false
+
+    private var removing: Bool {
+        item.fields.contains { $0.property == .helmetEquipped && $0.value == 1 && input[$0.id] == "0" }
+    }
+
+    private func commitChanges() {
+        guard let changes else { return }
+        do { try apply(changes); dismiss() }
+        catch SaveError.invalid("occupied") { problem = appText("busyTile") }
+        catch { problem = explanation(error) }
+    }
 
     private var changes: [String: Int32]? {
         var result = [String: Int32]()
         for field in item.fields {
+            if removing && field.property == .helmetHP { continue }
             guard let text = input[field.id] else { continue }
             guard let n = Int32(text), field.bounds.contains(n) else { return nil }
             if n != field.value { result[field.id] = n }
@@ -322,20 +394,23 @@ private struct LevelDetail: View {
                             if item.fields.contains(where: { $0.property == .shieldHP }) {
                                 armor("mShield", "shieldTotal")
                             } else { armor("mShield", "shield") }
-                            armor("mFlying", "flight")
+                            if item.fields.contains(where: { $0.property == .flightHP }) {
+                                armor("mFlying", "flightTotal")
+                            } else { armor("mFlying", "flight") }
                         }
                     }
                 }
                 if !item.fields.isEmpty {
                     Section {
                         ForEach(item.fields) { field in
-                            editor(field)
+                            if field.property != .helmetHP || !removing { editor(field) }
                         }
                     } footer: {
                         VStack(alignment: .leading, spacing: 5) {
-                            if let helmet = item.fields.first(where: { $0.property == .helmetHP }) {
-                                if case .signed(let limit) = item.attributes["mHelmMaxHealth"],
-                                   helmet.bounds == 1...limit {
+                            if item.fields.contains(where: { $0.property == .helmetEquipped }) { Text("equipHint") }
+                            if let gear = item.fields.first(where: { $0.property == .helmetHP || $0.property == .shieldHP }), !removing {
+                                if case .signed(let limit) = item.attributes[gear.property == .helmetHP ? "mHelmMaxHealth" : "mShieldMaxHealth"],
+                                   gear.bounds == 1...limit {
                                     Text("linkedHelmetHint")
                                 } else { Text("helmetHint") }
                             }
@@ -350,16 +425,17 @@ private struct LevelDetail: View {
                 if let problem { Text(verbatim: problem).foregroundStyle(.red) }
             }
             .navigationTitle(Text(verbatim: item.title))
+            .confirmationDialog("removeHelmetPrompt", isPresented: $confirmRemoval, titleVisibility: .visible) {
+                Button("removeHelmet", role: .destructive) { commitChanges() }
+                Button("cancel", role: .cancel) {}
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("close") { dismiss() } }
                 if !item.fields.isEmpty {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("apply") {
-                            guard let changes else { return }
-                            do { try apply(changes); dismiss() }
-                            catch SaveError.invalid("occupied") { problem = appText("busyTile") }
-                            catch { problem = explanation(error) }
+                            if removing { confirmRemoval = true } else { commitChanges() }
                         }.disabled(changes?.isEmpty != false)
                     }
                 }
@@ -380,7 +456,7 @@ private struct LevelDetail: View {
         let value = Binding<String>(get: { input[field.id] ?? String(field.value) },
                                     set: { input[field.id] = $0; problem = nil })
         return VStack(alignment: .leading) {
-            if field.property == .hypnotized {
+            if field.property == .hypnotized || field.property == .helmetEquipped {
                 Toggle(name, isOn: Binding(get: { value.wrappedValue == "1" },
                                           set: { value.wrappedValue = $0 ? "1" : "0" }))
             } else if field.property == .lane || field.property == .column {
