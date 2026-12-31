@@ -41,6 +41,11 @@ func realRoundTrip(_ name: String) throws {
         try output(index.serialized(), name)
     case .player(var player):
         var profile = player
+        var snail = player
+        if snail.ownsSnail { try snail.editSnail(.remove) }
+        try snail.editSnail(.purchase, now: 1700000000)
+        try snail.editSnail(.chocolate, now: 1700000001)
+        try output(snail.serialized(), "snail.dat")
         try profile.setProgress(level: 42, completions: 2)
         try profile.unlockAllPlants()
         try profile.setSeedSlots(9)

@@ -222,6 +222,7 @@ private struct ProfilePanel: View {
     }
 
     @ViewBuilder private var shop: some View {
+        snail
         Section("inventory") {
             ForEach(Consumable.allCases, id: \.rawValue) { item in
                 let title = gameName("store", item.rawValue)
@@ -252,12 +253,37 @@ private struct ProfilePanel: View {
         upgrades
         Section {
             ForEach(player.purchases.indices, id: \.self) { i in
-                if !PlayerSave.editablePurchases.contains(i), Consumable(rawValue: i) == nil,
+                if i != 9, i != 20, !PlayerSave.editablePurchases.contains(i), Consumable(rawValue: i) == nil,
                    i <= 30 || player.purchases[i] != 0 {
                     LabeledContent(gameName("store", i), value: String(player.purchases[i]))
                 }
             }
         } header: { Text("readOnly") } footer: { Text("specialShop") }
+    }
+
+    private var snail: some View {
+        Section {
+            Toggle("snailOwned", isOn: Binding(get: { player.ownsSnail }, set: { owned in
+                if owned { change { try $0.editSnail(.purchase) } }
+                else { confirm("removeSnail") { try $0.editSnail(.remove) } }
+            }))
+            if player.ownsSnail {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let now = UInt32(truncatingIfNeeded: Int64(context.date.timeIntervalSince1970))
+                    let timers = player.snailTimers(at: now)
+                    VStack(spacing: 8) {
+                        LabeledContent("snailAwake", value: Duration.seconds(Int(timers.awake)).formatted(.time(pattern: .minuteSecond)))
+                        LabeledContent("snailBoost", value: Duration.seconds(Int(timers.chocolate)).formatted(.time(pattern: .minuteSecond)))
+                    }.monospacedDigit()
+                }
+                Button("wakeSnail") { change { try $0.editSnail(.wake) } }
+                Button("sleepSnail") { confirm("sleepWarning") { try $0.editSnail(.sleep) } }
+                Button("boostSnail") { change { try $0.editSnail(.chocolate) } }
+                if player[.lastStinkyChocolateTime] != 0 {
+                    Button("clearBoost") { change { try $0.editSnail(.clearChocolate) } }
+                }
+            }
+        } header: { Text("store.20") } footer: { Text("snailHint") }
     }
 
     @ViewBuilder private var achievements: some View {

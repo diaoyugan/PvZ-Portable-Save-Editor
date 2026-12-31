@@ -38,7 +38,7 @@ extension PlayerSave {
     // SeedChooserScreen.cpp 688–695. Imitater has no fixed base plant.
     public static let prerequisites = [7, 1, 10, 16, 39, 31, 21, 34]
     public static let shopFlags = [13, 16, 17, 18, 19, 22, 23, 25, 29]
-    public static let shopCounts: [Int: UInt32] = [9: 2, 21: 4, 24: 3]
+    public static let shopCounts: [Int: UInt32] = [21: 4, 24: 3]
     public static let editablePurchases = Array(0...8) + shopFlags + shopCounts.keys.sorted()
     public static let challengeModes = (1...70).filter { RecordRule.forMode($0) != nil }
 

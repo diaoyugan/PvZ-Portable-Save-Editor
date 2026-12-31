@@ -84,6 +84,13 @@ def compare(directory):
     require(user["parse_details"](edited) == original, "coin reload")
     require(user["write_details"](original) == edited, "coin bytes")
     print("Index, profile and coin edit OK")
+    snail_data = (directory / "snail.dat").read_bytes()
+    snail = user["parse_details"](snail_data)
+    require(snail["purchases"][user["STORE_ITEM"][20]] == 1700000001, "snail purchase")
+    require(snail["values"]["last_stinky_chocolate_time"] == 1700000001 and
+            snail["values"]["has_woken_stinky"] == snail["values"]["has_seen_stinky"] == 1, "snail state")
+    require(user["write_details"](snail) == snail_data, "snail bytes")
+    print("Stinky ownership, timers and interaction flags OK")
     data = (directory / "profile-edits.dat").read_bytes()
     profile = user["parse_details"](data)
     values = profile["values"]

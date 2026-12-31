@@ -11,9 +11,9 @@ private struct Snapshot: Codable {
     let editable: [String: String]
     let gardenCommands: [[String: String]]?
 
-    init(_ file: SaveFile, legacy: Bool = false) throws {
+    init(_ file: SaveFile, legacy: Bool = false, version2: Bool = false) throws {
         if case .player = file, !legacy {
-            schema = "SaveCore/2"
+            schema = version2 ? "SaveCore/2" : "SaveCore/3"
             gardenCommands = []
         } else {
             schema = "SaveCore/1"
@@ -38,6 +38,8 @@ private struct Snapshot: Codable {
             info["rawCoins"] = String(player.rawCoins)
             edits["displayedCoins"] = String(player.displayedCoins)
             if !legacy {
+                if version2 { edits["purchase.9"] = String(player.purchases[9]) }
+                else { edits["snailAction"] = "" }
                 edits["level"] = String(player.level)
                 edits["completedAdventures"] = String(player.completedAdventures)
                 for key in PlayerSave.unlockFlags { edits["access.\(key)"] = String(player[key]) }
@@ -97,7 +99,7 @@ private struct Snapshot: Codable {
         guard original.count <= Limits.file,
               originalCRC == String(CRC32.checksum(original)) else { throw SaveError.invalidJSON }
         let file = try SaveFile(original)
-        let reference = try Snapshot(file, legacy: schema == "SaveCore/1")
+        let reference = try Snapshot(file, legacy: schema == "SaveCore/1", version2: schema == "SaveCore/2")
         guard schema == reference.schema, (gardenCommands == nil) == (reference.gardenCommands == nil),
               reference.readOnly == readOnly, reference.editable.keys == editable.keys else {
             throw SaveError.invalidJSON
@@ -106,6 +108,11 @@ private struct Snapshot: Codable {
         switch file {
         case .index: return file
         case .player(var player):
+            guard changes["purchase.9"] == nil else { throw SaveError.invalidJSON }
+            if let command = changes["snailAction"] {
+                guard let action = SnailAction(rawValue: command) else { throw SaveError.invalidJSON }
+                try player.editSnail(action)
+            }
             try player.applyProfileChanges(changes, commands: gardenCommands ?? [])
             if let value = changes["displayedCoins"] {
                 guard let amount = UInt64(value) else { throw SaveError.invalidJSON }

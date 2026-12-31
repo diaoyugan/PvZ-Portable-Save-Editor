@@ -392,8 +392,8 @@
 "requiresSeed" = "Requires";
 "baseRequired" = "Upgrades require their base plants. Remove affected upgrades before lowering progress below a prerequisite.";
 "removePurchase" = "Remove this purchase without refunding coins?";
-"slotHint" = "Seed slots show total capacity. Some levels override it. The bonus mower shows upgrade count and the rake shows remaining uses.";
-"specialShop" = "Daily purchase dates, snail time, the Tree of Wisdom and special items are linked to other data. Stored values are shown for reference.";
+"slotHint" = "Seed slots show total capacity. Some levels override it. Rake uses are counted separately. Pool and roof cleaners are independent purchases.";
+"specialShop" = "Daily purchase dates, the Tree of Wisdom and special items show stored values only.";
 "wheelRequired" = "The wheelbarrow needs the mushroom garden or aquarium. Remove it before closing the last extra garden.";
 "quantity" = "Quantity";
 "allEarned" = "Earn all";
@@ -442,3 +442,13 @@
 "fertilized" = "Last fertilized";
 "chocolateTime" = "Last chocolate";
 "timeRule" = "Turning a switch off clears that time. Choose a local time no later than now. Out-of-range values are read-only.";
+"snailOwned" = "Own Stinky";
+"removeSnail" = "Remove Stinky and clear position, timers and interaction history without refunding coins?";
+"snailAwake" = "Estimated awake time left";
+"snailBoost" = "Chocolate time left";
+"wakeSnail" = "Wake Stinky";
+"sleepSnail" = "Put Stinky to sleep";
+"sleepWarning" = "Reset both timers and mark Stinky as seen?";
+"boostSnail" = "Activate chocolate for one hour";
+"clearBoost" = "Clear chocolate effect";
+"snailHint" = "Stinky appears only in the main garden. Waking lasts 3 minutes. First entry may restart the timer. Estimates use device time from the moment of editing. No coins or chocolate are spent.";
