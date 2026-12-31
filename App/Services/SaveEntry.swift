@@ -86,6 +86,13 @@ struct SaveEntry: Identifiable, Sendable {
 func explanation(_ error: Error) -> String {
     switch error {
     case SaveError.checksum: return appText("badCRC")
+    case SaveError.invalid("prerequisite"): return appText("baseRequired")
+    case SaveError.invalid("wheelbarrow"): return appText("wheelRequired")
+    case SaveError.invalid("occupied"): return appText("occupied")
+    case SaveError.invalid("garden"): return appText("gardenRule")
+    case SaveError.invalid("plant"): return appText("potRule")
+    case SaveError.invalid("zen board"): return appText("savedGarden")
+    case SaveError.outOfRange("timestamp"): return appText("timeRule")
     case SaveError.truncated: return appText("truncated")
     case SaveError.ambiguous: return appText("ambiguous")
     case SaveError.invalid("legacy level"): return appText("legacy")

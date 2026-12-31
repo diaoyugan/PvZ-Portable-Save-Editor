@@ -84,6 +84,26 @@ def compare(directory):
     require(user["parse_details"](edited) == original, "coin reload")
     require(user["write_details"](original) == edited, "coin bytes")
     print("Index, profile and coin edit OK")
+    data = (directory / "profile-edits.dat").read_bytes()
+    profile = user["parse_details"](data)
+    values = profile["values"]
+    require((values["level"], values["finished_adventure"]) == (42, 2), "progress")
+    for slot in [*range(9), 13, 16, 17, 18, 19, 22, 23, 25, 29, 21, 14, 15, 26, 28]:
+        expected = 3 if slot == 21 else 1006 if slot in (14, 15, 26, 28) else 1
+        require(profile["purchases"][user["STORE_ITEM"][slot]] == expected, "shop")
+    for mode in [*range(1, 36), *range(51, 71)]:
+        score = 5 if mode <= 5 else 10 if mode <= 10 else 17 if mode <= 15 or mode in (60, 70) else 1
+        require(profile["challenge_records"][user["GAME_MODE"][mode]] == score, "challenge")
+    require(profile["achievements"] == user["ACHIEVEMENTS"], "achievements")
+    pots = profile["potted_plants"]
+    require(len(pots) == len(original["potted_plants"]) + 1, "pot count")
+    require(all(p["plant_age"] == user["POTTED_PLANT_AGE"][3] for p in pots), "growth")
+    pot = pots[-1]
+    require(pot["which_zen_garden"] == user["GARDEN_TYPE"][1] and pot["seed_type"] == user["SEED_TYPE"][8]
+            and pot["facing"] == user["FACING_DIRECTION"][1] and pot["last_watered_time"] == 1700000000
+            and pot["last_need_fulfilled_time"] > 0, "pot transfer")
+    require(user["write_details"](profile) == data, "profile edit bytes")
+    print("Progress, store, challenges, achievements, growth, garden transfers and profile bytes OK")
     for mode in (1, 26, 70):
         name = f"game1_{mode}.v4"
         doc = v4["parse_save_file"]((SAMPLES / name).read_bytes())

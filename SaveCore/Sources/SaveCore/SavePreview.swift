@@ -5,10 +5,19 @@ extension PlayerSave {
         if seed >= 40 { return purchases[seed - 40] > 0 }
         if completedAdventures > 0 || level > 50 { return true }
         guard level > 0 else { return nil }
-        let previous = Int(level) - 1
+        return seed < Self.available(at: Int(level))
+    }
+
+    public static func firstLevel(for seed: Int) -> Int? {
+        guard (0..<40).contains(seed) else { return nil }
+        return (1...50).first { seed < available(at: $0) }
+    }
+
+    private static func available(at level: Int) -> Int {
+        let previous = level - 1
         let stage = previous % 10 + 1
         let skipped = stage == 10 ? 2 : (stage >= 5 ? 1 : 0)
-        return seed < previous / 10 * 8 + stage - skipped
+        return previous / 10 * 8 + stage - skipped
     }
 }
 

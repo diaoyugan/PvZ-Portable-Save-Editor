@@ -9,9 +9,16 @@ private struct Snapshot: Codable {
     let originalCRC: String
     let readOnly: [String: String]
     let editable: [String: String]
+    let gardenCommands: [[String: String]]?
 
-    init(_ file: SaveFile) throws {
-        schema = "SaveCore/1"
+    init(_ file: SaveFile, legacy: Bool = false) throws {
+        if case .player = file, !legacy {
+            schema = "SaveCore/2"
+            gardenCommands = []
+        } else {
+            schema = "SaveCore/1"
+            gardenCommands = nil
+        }
         original = file.serialized()
         originalCRC = String(CRC32.checksum(original))
         var info = [String: String]()
@@ -30,6 +37,13 @@ private struct Snapshot: Codable {
             info["completedAdventures"] = String(player.completedAdventures)
             info["rawCoins"] = String(player.rawCoins)
             edits["displayedCoins"] = String(player.displayedCoins)
+            if !legacy {
+                edits["level"] = String(player.level)
+                edits["completedAdventures"] = String(player.completedAdventures)
+                for key in PlayerSave.unlockFlags { edits["access.\(key)"] = String(player[key]) }
+                for slot in PlayerSave.editablePurchases { edits["purchase.\(slot)"] = String(player.purchases[slot]) }
+                for mode in PlayerSave.challengeModes { edits["mode.\(mode)"] = String(player.challenges[mode - 1]) }
+            }
             for key in PlayerStat.allCases { info["stats.\(key)"] = String(player[key]) }
             for item in Consumable.allCases { edits["inventory.\(item)"] = String(player.quantity(item)) }
             for (i, value) in player.purchases.enumerated() { info["purchases.\(i)"] = String(value) }
@@ -46,6 +60,9 @@ private struct Snapshot: Codable {
                 info[prefix + "lastFertilized"] = String(plant.lastFertilized)
                 info[prefix + "lastChocolate"] = String(plant.lastChocolate)
                 info[prefix + "futureAttribute"] = String(plant.futureAttribute)
+                if !legacy {
+                    for (key, value) in PotEdit(plant).fields { info[prefix + key] = value }
+                }
             }
         case .level(let level):
             info["format"] = "level/1"
@@ -77,17 +94,19 @@ private struct Snapshot: Codable {
     }
 
     func validated() throws -> SaveFile {
-        guard schema == "SaveCore/1", original.count <= Limits.file,
+        guard original.count <= Limits.file,
               originalCRC == String(CRC32.checksum(original)) else { throw SaveError.invalidJSON }
         let file = try SaveFile(original)
-        let reference = try Snapshot(file)
-        guard reference.readOnly == readOnly, reference.editable.keys == editable.keys else {
+        let reference = try Snapshot(file, legacy: schema == "SaveCore/1")
+        guard schema == reference.schema, (gardenCommands == nil) == (reference.gardenCommands == nil),
+              reference.readOnly == readOnly, reference.editable.keys == editable.keys else {
             throw SaveError.invalidJSON
         }
         let changes = editable.filter { reference.editable[$0.key] != $0.value }
         switch file {
         case .index: return file
         case .player(var player):
+            try player.applyProfileChanges(changes, commands: gardenCommands ?? [])
             if let value = changes["displayedCoins"] {
                 guard let amount = UInt64(value) else { throw SaveError.invalidJSON }
                 try player.setDisplayedCoins(amount)

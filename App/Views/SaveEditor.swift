@@ -11,6 +11,8 @@ struct SaveEditor: View {
     @State private var confirmSave = false
     @State private var confirmDiscard = false
     @State private var showBackups = false
+    @State private var profileHistory: [PlayerSave] = []
+    @State private var confirmImport = false
     @State private var document: ExportDocument?
     @State private var exporting = false
     @State private var jsonExport = false
@@ -69,7 +71,9 @@ struct SaveEditor: View {
                 information
                 Section {
                     Button("jsonExport", systemImage: "square.and.arrow.up") { perform(write: false, json: true) }
-                    Button("jsonImport", systemImage: "square.and.arrow.down") { importing = true }
+                    Button("jsonImport", systemImage: "square.and.arrow.down") {
+                        if coins { confirmImport = true } else { importing = true }
+                    }
                 } footer: { Text("jsonHint") }
                 .disabled(!valid)
                 Section {
@@ -116,6 +120,10 @@ struct SaveEditor: View {
                 Button("replace", role: .destructive) { perform(write: true) }
                 Button("cancel", role: .cancel) {}
             } message: { Text("closeGame") }
+            .confirmationDialog("profileJSONWarning", isPresented: $confirmImport, titleVisibility: .visible) {
+                Button("jsonImport") { importing = true }
+                Button("cancel", role: .cancel) {}
+            }
             .sheet(isPresented: $showBackups) {
                 BackupList(source: source) { restored in
                     reset(to: restored)
@@ -156,7 +164,12 @@ struct SaveEditor: View {
                     Text(verbatim: "\(player.achievements.filter { $0 != 0 }.count) / \(player.achievements.count)")
                 }
             }
-            ProfileLinks(player: player)
+            ProfileLinks(player: Binding(get: {
+                if case .player(let current) = base.save { return current }
+                return player
+            }, set: { updated in
+                base = SaveEntry(url: base.url, folder: base.folder, save: .player(updated))
+            }), history: $profileHistory)
         case .level(let level):
             LevelInfo(entry: base, level: level)
             Section {
@@ -169,6 +182,7 @@ struct SaveEditor: View {
     }
 
     private func reset(to entry: SaveEntry) {
+        profileHistory.removeAll()
         base = entry
         input = entry.amount.map(String.init) ?? ""
     }

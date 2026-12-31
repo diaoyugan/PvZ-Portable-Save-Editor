@@ -10,6 +10,16 @@ struct CheckSaveTransaction {
         let file = directory.appendingPathComponent("fixture.dat")
         let original = Data([0, 1]), edited = Data([0, 2]), newer = Data([0, 3])
         try original.write(to: file)
+        try Disk.backup(original, source: file)
+        let copies = try Disk.backups(file)
+        precondition(copies.count == 1)
+        let backup = copies[0]
+        defer { try? FileManager.default.removeItem(at: backup) }
+        try expect(backup, original)
+        try Disk.replace(file, original: original, updated: edited)
+        try Disk.replace(file, original: edited, updated: Disk.read(backup))
+        try expect(file, original)
+        print("Backup, restore and read-back passed.")
         try Disk.replace(file, original: original, updated: edited)
         try expect(file, edited)
         do {

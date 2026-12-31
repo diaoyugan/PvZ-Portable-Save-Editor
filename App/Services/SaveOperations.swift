@@ -41,6 +41,14 @@ enum SaveOperations {
                         throw Disk.Failure.exportOnly
                     }
                     guard try Disk.read(local) == original else { throw Disk.Failure.changed }
+                    // A saved Zen board can reference potted plants by array index.
+                    if case .player(let before) = source.save, case .player(let after) = draft.save,
+                       let id = source.playerID,
+                       (before.plants.map(PotEdit.init) != after.plants.map(PotEdit.init) ||
+                        [18, 19, 25].contains(where: { before.purchases[$0] != after.purchases[$0] })) {
+                        let zen = local.deletingLastPathComponent().appendingPathComponent("game\(id)_43.v4")
+                        if FileManager.default.fileExists(atPath: zen.path) { throw SaveError.invalid("zen board") }
+                    }
                     try Disk.backup(original, source: source.url)
                     try Disk.replace(local, original: original, updated: updated)
                 }

@@ -40,6 +40,39 @@ func realRoundTrip(_ name: String) throws {
         try check(index.entries.contains { $0.id == 1 }, "index link")
         try output(index.serialized(), name)
     case .player(var player):
+        var profile = player
+        try profile.setProgress(level: 42, completions: 2)
+        try profile.unlockAllPlants()
+        try profile.setSeedSlots(9)
+        for key in PlayerSave.unlockFlags { try profile.setModeAccess(key, enabled: true) }
+        for slot in PlayerSave.shopFlags { try profile.setPurchase(slot, value: 1) }
+        for item in Consumable.allCases { try profile.setQuantity(6, of: item) }
+        try profile.setAllAchievements(true)
+        for mode in PlayerSave.challengeModes {
+            try profile.setChallenge(mode, value: RecordRule.forMode(mode)?.completion ?? 17)
+        }
+        let beforePlant = profile.serialized()
+        var pot = PotEdit()
+        pot.seed = 16
+        pot.garden = 3
+        let pos = try #require(profile.freePosition(in: 3))
+        pot.x = pos
+        try profile.putPlant(pot)
+        let i = profile.plants.count - 1
+        try profile.removePlant(at: i)
+        try check(beforePlant == profile.serialized(), "real garden insert/remove")
+        try profile.putPlant(pot)
+        pot.garden = 1
+        pot.x = try #require(profile.freePosition(in: 1))
+        pot.seed = 8
+        pot.facing = 1
+        pot.watered = 1700000000
+        try profile.putPlant(pot, at: i)
+        try profile.tendGarden(stage: 3)
+        try profile.tendGarden(fulfill: true)
+        let editedProfile = SaveFile.player(profile)
+        try check(editedProfile.applyingJSON(editedProfile.exportJSON()).serialized() == profile.serialized(), "profile JSON")
+        try output(profile.serialized(), "profile-edits.dat")
         try output(player.decodedBytes(), "decoded-" + name)
         let target: UInt32 = player.rawCoins == 12345 ? 12346 : 12345
         try player.setRawCoins(target)
