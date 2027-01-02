@@ -47,11 +47,24 @@ public struct BoardPreview: Sendable {
         public let editable: Bool
         public var id: String { "\(kind.rawValue)-\(actor.id)" }
 
+        // The preview doesn't need combat, inventory or animation buffers.
+        private static let plantFields = Layouts.plantTail.filter {
+            ["mSeedType", "mPlantHealth", "mPlantMaxHealth", "mPlantCol", "mState", "mDead", "mPosX", "mPosY"].contains($0.name)
+        }
+        private static let zombieFields = Layouts.zombieTail.filter {
+            ["mZombieType", "mBodyHealth", "mBodyMaxHealth", "mZombiePhase", "mDead", "mPosX", "mPosY"].contains($0.name)
+        }
+
         fileprivate init?(_ record: ObjectRecord, columns: Int) throws {
-            guard let actor = try record.actor() else { return nil }
+            let base = try record.fields.unique(1)
+            let tail = try record.fields.unique(100)
+            guard let base, let tail else { return nil }
+            var fields = try Layouts.gameObject.values(in: base.reader)
+            let members = record.kind == .plants ? Self.plantFields : Self.zombieFields
+            for member in members { fields[member.name] = try member.decode(tail) }
+            guard let actor = record.actor(from: fields) else { return nil }
             self.actor = actor
             kind = record.kind
-            let fields = try record.attributes()
             func number(_ key: String) -> Int32? {
                 if case .signed(let n) = fields[key] { return n }
                 return nil

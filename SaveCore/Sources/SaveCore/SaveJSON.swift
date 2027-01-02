@@ -12,7 +12,7 @@ private struct Snapshot: Codable {
     let gardenCommands: [[String: String]]?
 
     init(_ file: SaveFile, legacy: Bool = false, version2: Bool = false, extended: Bool = true,
-         levelVersion: Int = 8) throws {
+         levelVersion: Int = LevelSave.controlVersion) throws {
         if case .player = file, !legacy {
             schema = version2 ? "SaveCore/2" : extended ? "SaveCore/5" : "SaveCore/3"
             gardenCommands = []
@@ -116,7 +116,8 @@ private struct Snapshot: Codable {
         let file = try SaveFile(original)
         let reference = try Snapshot(file, legacy: schema == "SaveCore/1", version2: schema == "SaveCore/2",
                                      extended: schema == "SaveCore/5",
-                                     levelVersion: ["SaveCore/4": 4, "SaveCore/6": 6, "SaveCore/7": 7][schema] ?? 8)
+                                     levelVersion: ["SaveCore/4": 4, "SaveCore/6": 6, "SaveCore/7": 7,
+                                                    "SaveCore/8": 8][schema] ?? LevelSave.controlVersion)
         guard schema == reference.schema, (gardenCommands == nil) == (reference.gardenCommands == nil),
               reference.readOnly == readOnly, reference.editable.keys == editable.keys else {
             throw SaveError.invalidJSON

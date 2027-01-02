@@ -69,6 +69,13 @@ struct BoardBrowser: View {
                     } else { Text("noGrid") }
                 } else if tab == 3 {
                     if case .level(let level) = entry.save {
+                        let drops = controls.filter { $0.property == .pickupTime && $0.value < $0.bounds.upperBound }
+                        if !drops.isEmpty {
+                            Button("refreshDrops", systemImage: "timer") {
+                                batch = BatchEdit(id: "refreshDrops", changes: Dictionary(
+                                    uniqueKeysWithValues: drops.map { ($0.id, $0.bounds.upperBound) }))
+                            }
+                        }
                         Fixtures(level: level, controls: controls, selection: $selection)
                     }
                 } else {
@@ -305,44 +312,71 @@ private struct Fixtures: View {
     var body: some View {
         group(.gridItems, "gridItems")
         group(.mowers, "mowers")
+        let drops = Dictionary(grouping: controls.filter { $0.kind == .coins }, by: \.objectID)
+        if !drops.isEmpty, let pool = try? level.body(.coins) {
+            Section("groundDrops") {
+                ForEach(pool.objects.filter { drops[$0.id] != nil }, id: \.id) { record in
+                    if let field = drops[record.id]?.first,
+                       let f = try? record.attributes(), case .signed(let type) = f["mType"],
+                       case .float(let x) = f["mPosX"], case .float(let y) = f["mPosY"],
+                       x.isFinite, y.isFinite {
+                        let title = gameName("drop", type) + String(format: " (%.0f, %.0f)", x, y)
+                        Button {
+                            selection = LevelSelection(title: title, fields: [field])
+                        } label: {
+                            LabeledContent {
+                                Text(verbatim: "\(field.value) / \(field.bounds.upperBound)")
+                            } label: { Text(verbatim: title) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func group(_ kind: ChunkKind, _ title: LocalizedStringKey) -> some View {
         Section(title) {
             if let pool = try? level.body(kind) {
                 let records = pool.objects.filter(\.isActive)
+                let fields = Dictionary(grouping: controls.filter { $0.kind == kind }, by: \.objectID)
                 if records.isEmpty { Text("noObjects").foregroundStyle(.secondary) }
                 ForEach(records, id: \.id) { record in
                     if let f = try? record.attributes(), f["mDead"] == .flag(false) {
-                        fixture(record, f)
+                        fixture(record, f, fields[record.id] ?? [])
                     } else { Text("unavailable") }
                 }
             } else { Text("unavailable") }
         }
     }
 
-    @ViewBuilder private func fixture(_ record: ObjectRecord, _ f: [String: FieldValue]) -> some View {
+    @ViewBuilder private func fixture(_ record: ObjectRecord, _ f: [String: FieldValue],
+                                     _ editable: [LevelControl]) -> some View {
         let mower = record.kind == .mowers
         if case .signed(let type) = f[mower ? "mMowerType" : "mGridItemType"],
            case .signed(let row) = f[mower ? "mRow" : "mGridY"],
            case .signed(let state) = f[mower ? "mMowerState" : "mGridItemState"] {
             let title = gameName(mower ? "mower" : "grid", type)
-            let editable = controls.filter { $0.kind == record.kind && $0.objectID == record.id }
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: title)
                 if mower {
                     Text(verbatim: appText("lane") + " \(Int(row) + 1) · " + gameName("mowerState", state))
                         .foregroundStyle(.secondary)
                 } else if case .signed(let col) = f["mGridX"] {
-                    Text(verbatim: appText("rowColumn") + " \(Int(row) + 1), \(Int(col) + 1) · " +
-                         appText("actorState") + " \(state)").foregroundStyle(.secondary)
+                    let status = type == 7 ? gameName("vaseStyle", state) : appText("actorState") + " \(state)"
+                    Text(verbatim: appText("rowColumn") + " \(Int(row) + 1), \(Int(col) + 1) · " + status)
+                        .foregroundStyle(.secondary)
                 }
-                if let brain = editable.first {
+                if let field = editable.first {
                     Button {
                         selection = LevelSelection(title: title, fields: editable)
                     } label: {
-                        LabeledContent("brainHealth", value: "\(brain.value) / 70")
+                        let value = field.property.choices == nil
+                            ? "\(field.value) / \(field.bounds.upperBound)"
+                            : gameName(field.property == .vaseSeed ? "seed" : "zombie", field.value)
+                        LabeledContent(LocalizedStringKey(field.property.rawValue), value: value)
                     }
+                } else if !mower, type == 7, state == 5, f["mZombieType"] == .signed(23) {
+                    Text(verbatim: gameName("zombie", 23))
                 }
             }
         } else { Text("unavailable") }
@@ -417,6 +451,7 @@ private struct LevelDetail: View {
                         VStack(alignment: .leading, spacing: 5) {
                             if item.fields.contains(where: { $0.property == .helmetEquipped }) { Text("equipHint") }
                             if item.fields.contains(where: { $0.property == .headAttack }) { Text("headHint") }
+                            if item.fields.contains(where: { $0.property == .waveTimer }) { Text("waveHint") }
                             if let gear = item.fields.first(where: { $0.property == .helmetHP || $0.property == .shieldHP }), !removing {
                                 if case .signed(let limit) = item.attributes[gear.property == .helmetHP ? "mHelmMaxHealth" : "mShieldMaxHealth"],
                                    gear.bounds == 1...limit {
@@ -426,6 +461,9 @@ private struct LevelDetail: View {
                             if item.fields.contains(where: { $0.property == .iceTicks }) { Text("statusHint") }
                             if item.fields.contains(where: { $0.property == .lane }) { Text("moveHint") }
                             else if item.fields.first?.kind == .seedPackets { Text("packetHint") }
+                            else if let first = item.fields.first,
+                                    [.vaseSeed, .vaseZombie, .vaseSun].contains(first.property) { Text("gridEditHint") }
+                            else if item.fields.first?.kind == .coins { Text("dropHint") }
                             else if item.piece == nil { Text("counterHint") }
                             else { Text("actorTimerHint") }
                         }
@@ -468,7 +506,13 @@ private struct LevelDetail: View {
             if field.property == .hypnotized || field.property == .helmetEquipped {
                 Toggle(name, isOn: Binding(get: { value.wrappedValue == "1" },
                                           set: { value.wrappedValue = $0 ? "1" : "0" }))
-            } else if field.property == .lane || field.property == .column {
+            } else if let choices = field.property.choices {
+                Picker(name, selection: value) {
+                    ForEach(choices, id: \.self) { n in
+                        Text(verbatim: gameName(field.property == .vaseSeed ? "seed" : "zombie", n)).tag(String(n))
+                    }
+                }
+            } else if field.property == .lane || field.property == .column || field.property == .vaseSun {
                 Picker(name, selection: value) {
                     ForEach(Array(field.bounds), id: \.self) { n in
                         Text(verbatim: String(n)).tag(String(n))

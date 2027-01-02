@@ -12,6 +12,8 @@ public struct LevelControl: Identifiable, Sendable {
         case helmetEquipped, flightHP, bossSpawn, bossStomp, bossBungee
         case wakeTimer, potProtection, graveTimer, yetiTimer, boxTimer, ballCount, ballReload
         case headAttack, pepperFuse, bungeeWait, bossSpit, specialDelay, imitateDelay, coinWindow
+        case waveTimer, graveSpawn, graveRise, craterTime, vaseSeed, vaseZombie, vaseSun
+        case mowerChomp, mowerFade, pickupTime
     }
     public let id: String
     public let property: Property
@@ -36,7 +38,8 @@ extension ObjectRecord {
 extension LevelSave {
     // UI and JSON use the same one-based lanes and columns. A coordinate
     // never maps to an isolated offset; validate the entire move first.
-    public func controls() throws -> [LevelControl] { try controls(version: 8) }
+    static let controlVersion = 9
+    public func controls() throws -> [LevelControl] { try controls(version: Self.controlVersion) }
 
     func controls(version: Int) throws -> [LevelControl] {
         let extended = version >= 6, expanded = version >= 7, current = version >= 8
@@ -44,7 +47,7 @@ extension LevelSave {
         func board(_ property: LevelControl.Property, _ key: BoardKey, _ bounds: ClosedRange<Int32>) {
             guard let field = try? body(.board)?.board.unique(key.rawValue), field.range.count == 4 else { return }
             let n: Int32
-            switch try? value(key) {
+            switch try? key.layout.decode(field) {
             case .signed(let i): n = i
             case .unsigned(let i): n = Int32(bitPattern: i)
             default: return
@@ -55,6 +58,10 @@ extension LevelSave {
         }
         board(.plantsEaten, .plantsEaten, 0...Int32.max)
         board(.plantsShoveled, .plantsShoveled, 0...Int32.max)
+        if version >= 9 {
+            if let bounds = try? waveTimerBounds() { board(.waveTimer, .zombieCountDown, bounds) }
+            board(.graveSpawn, .riseFromGraveCounter, 1...200)
+        }
         // Board::UpdateSunSpawning uses min(950, 425 + 10 * count) + Rand(275).
         if case .signed(let scene) = try? value(.background), scene == 0 || scene == 2,
            case .signed(let timer) = try? value(.sunCountDown), timer > 0 {
@@ -86,7 +93,12 @@ extension LevelSave {
         let hasBrains = (try? body(.gridItems)?.objects.contains {
             try $0.isActive && $0.attributes()["mGridItemType"] == .signed(12)
         }) ?? true
-        for kind in [ChunkKind.plants, .zombies, .gridItems] {
+        var kinds = [ChunkKind.plants, .zombies, .gridItems]
+        if version >= 9 {
+            kinds.append(.mowers)
+            if case .signed(let scene) = try? value(.background), (0...5).contains(scene) { kinds.append(.coins) }
+        }
+        for kind in kinds {
             guard let pool = try? body(kind) else { continue }
             for record in pool.objects where record.isActive {
                 guard let id = record.id, let f = try? record.attributes(), f["mDead"] == .flag(false),
@@ -94,11 +106,12 @@ extension LevelSave {
                       tail.range.count == last.offset + last.width else { continue }
                 func add(_ property: LevelControl.Property, _ n: Int32, _ range: ClosedRange<Int32>,
                          _ name: String? = nil) throws {
-                    guard range.contains(n) else { return }
+                    guard range.contains(n), property.choices?.contains(n) != false else { return }
                     result.append(LevelControl(id: "\(kind).\(id).\(property.rawValue)", property: property,
                         kind: kind, objectID: id, value: n, bounds: range, offset: try name.map(record.address)))
                 }
-                if kind == .gridItems {
+                if kind != .plants && kind != .zombies {
+                    if version >= 9 { try Self.fixtureOptions(kind, f, add) }
                     // Challenge::IZombieEatBrain scores and changes state at zero.
                     if f["mGridItemType"] == .signed(12), f["mGridItemState"] == .signed(0),
                        f["mGridX"] == .signed(0), case .signed(let row) = f["mGridY"], (0..<5).contains(row),
@@ -107,7 +120,7 @@ extension LevelSave {
                     }
                     continue
                 }
-                guard let actor = try record.actor(), actor.maximum > 0, actor.health > 0 else { continue }
+                guard let actor = record.actor(from: f), actor.maximum > 0, actor.health > 0 else { continue }
                 let plant = kind == .plants
                 try add(.health, actor.health, 1...actor.maximum, plant ? "mPlantHealth" : "mBodyHealth")
                 guard case .unsigned(let bodyID) = f["mBodyReanimID"], animations.contains(bodyID) else { continue }
@@ -122,9 +135,10 @@ extension LevelSave {
                     } else if !plant {
                         var headDefinition: Int32?
                         if current, case .unsigned(let headID) = f["mSpecialHeadReanimID"],
-                           let head = bodies?[headID], let attrs = try? head.attributes(),
-                           case .float(let rate) = attrs["mAnimRate"], rate.isFinite, rate >= 0,
-                           case .signed(let def) = attrs["mDefinition"], attrs["mReanimationType"] == .signed(def) {
+                           let head = bodies?[headID],
+                           case .float(let rate) = try head.animationValue("mAnimRate"), rate.isFinite, rate >= 0,
+                           case .signed(let def) = try head.animationValue("mDefinition"),
+                           try head.animationValue("mReanimationType") == .signed(def) {
                             headDefinition = def
                         }
                         if expanded {
@@ -195,14 +209,17 @@ extension LevelSave {
         var moves = [ChunkKind: [UInt32: [LevelControl.Property: Int32]]]()
         for c in try controls() {
             guard let n = remaining.removeValue(forKey: c.id) else { continue }
-            guard c.bounds.contains(n) else { throw SaveError.outOfRange(c.id) }
+            guard c.bounds.contains(n), c.property.choices?.contains(n) != false else {
+                throw SaveError.outOfRange(c.id)
+            }
             if n == c.value { continue }
             if let id = c.objectID, [.helmetEquipped, .helmetHP, .shieldHP, .hypnotized, .chillTicks, .iceTicks, .butterTicks].contains(c.property) {
                 effects[id, default: [:]][c.property] = n
             }
             if c.property == .hypnotized || c.property == .helmetEquipped { continue }
             if let offset = c.offset {
-                words[offset] = UInt32(bitPattern: c.property == .packetTicks ? c.bounds.upperBound - n : n)
+                let countdown = c.property == .packetTicks || c.property == .pickupTime
+                words[offset] = UInt32(bitPattern: countdown ? c.bounds.upperBound - n : n)
             }
             else if let id = c.objectID { moves[c.kind, default: [:]][id, default: [:]][c.property] = n }
         }
@@ -392,7 +409,7 @@ private struct MoveBoard {
     mutating func move(_ record: ObjectRecord, _ change: [LevelControl.Property: Int32],
                        into words: inout [Int: UInt32]) throws {
         let f = try record.attributes()
-        guard let actor = try record.actor(), let old = movable(record, actor, f) else {
+        guard let actor = record.actor(from: f), let old = movable(record, actor, f) else {
             throw SaveError.invalid("position")
         }
         let plant = record.kind == .plants

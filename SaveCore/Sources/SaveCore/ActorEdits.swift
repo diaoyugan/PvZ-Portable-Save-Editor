@@ -10,17 +10,23 @@ extension LevelSave {
         var ids = Set<UInt32>()
         var shared = Set<UInt32>()
         for kind in [ChunkKind.zombies, .plants] {
+            let links = kind.tailLayout.filter {
+                $0.name == "mBodyReanimID" || (includeHeads && $0.name == "mSpecialHeadReanimID")
+            }
             for record in try body(kind)?.objects ?? [] where record.isActive {
-                let f = try record.attributes()
-                for key in includeHeads ? ["mBodyReanimID", "mSpecialHeadReanimID"] : ["mBodyReanimID"] {
-                    if case .unsigned(let id) = f[key], id != 0, !ids.insert(id).inserted { shared.insert(id) }
+                _ = try record.fields.unique(1)
+                guard let tail = try record.fields.unique(100) else { continue }
+                for link in links {
+                    if case .unsigned(let id) = try link.decode(tail), id != 0, !ids.insert(id).inserted {
+                        shared.insert(id)
+                    }
                 }
             }
         }
         var result = [UInt32: ObjectRecord]()
         for animation in try body(.reanimations)?.objects ?? [] where animation.isActive {
             guard let id = animation.id, ids.contains(id), !shared.contains(id),
-                  try animation.attributes()["mDead"] == .flag(false) else { continue }
+                  try animation.animationValue("mDead") == .flag(false) else { continue }
             result[id] = animation
         }
         return result
@@ -68,7 +74,7 @@ extension LevelSave {
 
     static func specialTimers(_ f: ActorAttributes, _ animation: ObjectRecord, _ add: AddActorField) throws {
         guard case .signed(let type) = f["mZombieType"], case .signed(let phase) = f["mZombiePhase"],
-              case .signed(let def) = try animation.attributes()["mReanimationType"],
+              case .signed(let def) = try animation.animationValue("mReanimationType"),
               f["mHasHead"] == .flag(true) else { return }
         func timer(_ property: ActorProperty, _ name: String, _ limit: Int32) throws {
             if case .signed(let n) = f[name] { try add(property, n, 1...limit, name) }
@@ -118,7 +124,7 @@ extension LevelSave {
     static func actionDelays(_ f: ActorAttributes, _ body: ObjectRecord, _ head: Int32?, _ add: AddActorField) throws {
         guard case .signed(let type) = f["mZombieType"], case .signed(let phase) = f["mZombiePhase"],
               f["mHasHead"] == .flag(true), case .signed(let n) = f["mPhaseCounter"], n > 0,
-              case .signed(let def) = try body.attributes()["mReanimationType"] else { return }
+              case .signed(let def) = try body.animationValue("mReanimationType") else { return }
         // UpdateZombiePeaHead and UpdateZombieGatlingHead begin their firing
         // sequences at 35 and 100. Never skip or replay a shot.
         switch (type, phase, def) {
@@ -138,18 +144,17 @@ extension LevelSave {
                               expanded: Bool = true, current: Bool = true, head: Int32? = nil) throws {
         guard case .signed(let type) = f["mZombieType"], case .signed(let phase) = f["mZombiePhase"],
               case .signed(let timer) = f["mPhaseCounter"], f["mHasHead"] == .flag(true) else { return }
-        let a = try animation.attributes()
-        if type == 11, phase == 64, a["mReanimationType"] == .signed(65),
+        guard case .signed(let definition) = try animation.animationValue("mReanimationType") else { return }
+        if type == 11, phase == 64, definition == 65,
            case .signed(let sun) = f["mSummonCounter"] {
             try add(.driftTimer, timer, 1...200, "mPhaseCounter")
             try add(.aquariumSun, sun, 1...1500, "mSummonCounter")
         }
-        if type == 25, phase == 88, a["mReanimationType"] == .signed(74),
+        if type == 25, phase == 88, definition == 74,
            case .signed(let head) = f["mBossHeadCounter"] {
             try add(.bossHead, head, 1...5000, "mBossHeadCounter")
             try add(.bossPause, timer, 1...300, "mPhaseCounter")
         }
-        guard case .signed(let definition) = a["mReanimationType"] else { return }
         let basic = [0,2,4,7].contains(type) && phase == 0 && definition == (type == 7 ? 29 : 21)
         if !basic {
             guard expanded else { return }
@@ -177,7 +182,7 @@ extension LevelSave {
               case .signed(let chill) = f["mChilledCounter"], (0...2000).contains(chill),
               case .signed(let ice) = f["mIceTrapCounter"], (0...600).contains(ice),
               case .signed(let butter) = f["mButteredCounter"], (0...400).contains(butter),
-              case .float(let speed) = a["mAnimRate"], speed.isFinite,
+              case .float(let speed) = try animation.animationValue("mAnimRate"), speed.isFinite,
               (ice > 0 || butter > 0) ? speed == 0 : speed > 0 else { return }
         if !eating && f["mLastPortalX"] == .signed(-1) && ![19,20,22,23,32].contains(type) {
             try add(.hypnotized, mind ? 1 : 0, 0...1, nil)
@@ -204,6 +209,12 @@ struct HelmetTrack {
 }
 
 extension ObjectRecord {
+    func animationValue(_ name: String) throws -> FieldValue? {
+        guard kind == .reanimations, let base = try fields.unique(1),
+              let field = Layouts.reanimation.first(where: { $0.name == name }) else { return nil }
+        return try field.decode(base)
+    }
+
     // For layouts not pinned by standard tracks, require the damaged image
     // itself as evidence. Never infer a slot from a null override.
     func damagedGear(_ f: ActorAttributes, shield: Bool) throws -> HelmetTrack? {
@@ -224,9 +235,8 @@ extension ObjectRecord {
         case (true, 21, 76, 3, 500): (definition, damaged) = (68, 337)
         default: return nil
         }
-        let attrs = try attributes()
-        guard hp < maximum * 2 / 3, attrs["mDefinition"] == .signed(definition),
-              attrs["mReanimationType"] == .signed(definition) else { return nil }
+        guard hp < maximum * 2 / 3, try animationValue("mDefinition") == .signed(definition),
+              try animationValue("mReanimationType") == .signed(definition) else { return nil }
         let count = (base.range.count - 136) / 84
         guard (1...256).contains(count) else { return nil }
         var result: HelmetTrack?
@@ -254,9 +264,8 @@ extension ObjectRecord {
         else { return nil }
         // Standard 42-track Zombie definition. Slot visibility and the old
         // override must agree with the helmet before touching its image.
-        let attrs = try attributes()
-        guard base.range.count == 136 + 42 * 84, attrs["mDefinition"] == .signed(21),
-              attrs["mReanimationType"] == .signed(21), type == 1 || type == 2 else { return nil }
+        guard base.range.count == 136 + 42 * 84, try animationValue("mDefinition") == .signed(21),
+              try animationValue("mReanimationType") == .signed(21), type == 1 || type == 2 else { return nil }
         let index = type == 1 ? 40 : 41
         let link = HelmetTrack(offset: base.range.lowerBound + 136 + index * 84 + member.offset,
                                maximum: max, damaged: type == 1 ? 265 : 268)

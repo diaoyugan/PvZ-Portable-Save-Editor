@@ -56,7 +56,7 @@ public enum FieldValue: Sendable, Equatable {
 
 extension ObjectRecord {
     public func attributes() throws -> [String: FieldValue] {
-        var result = [String: FieldValue]()
+        var result = [String: FieldValue](minimumCapacity: kind.tailLayout.count + (kind.hasBase ? Layouts.gameObject.count : 0))
         if let base = try fields.unique(1) {
             let layout: [FieldLayout]
             switch kind {
@@ -83,8 +83,12 @@ extension ObjectRecord {
     }
 
     public func actor() throws -> Actor? {
+        guard isActive, kind == .plants || kind == .zombies else { return nil }
+        return actor(from: try attributes())
+    }
+
+    func actor(from values: [String: FieldValue]) -> Actor? {
         guard isActive, let id, kind == .plants || kind == .zombies else { return nil }
-        let values = try attributes()
         let plant = kind == .plants
         guard case .signed(let row) = values["mRow"],
               case .signed(let type) = values[plant ? "mSeedType" : "mZombieType"],
@@ -99,10 +103,12 @@ extension ObjectRecord {
 
 extension LevelSave {
     public func body(_ kind: ChunkKind) throws -> ChunkBody? {
-        let matches = chunks.filter { $0.kind == kind }
-        guard let first = matches.first else { return nil }
-        guard matches.count == 1, first.bodies.count == 1 else { throw SaveError.ambiguous("chunk") }
-        return first.bodies[0]
+        var result: ChunkBody?
+        for chunk in chunks where chunk.kind == kind {
+            guard result == nil, chunk.bodies.count == 1 else { throw SaveError.ambiguous("chunk") }
+            result = chunk.bodies[0]
+        }
+        return result
     }
 
     public func value(_ key: BoardKey) throws -> FieldValue? {
@@ -129,12 +135,13 @@ extension LevelSave {
     public mutating func setHealth(_ value: Int32, kind: ChunkKind, id: UInt32) throws {
         guard kind == .plants || kind == .zombies,
               let record = try body(kind)?.objects.first(where: { $0.id == id }),
-              let actor = try record.actor(), actor.health > 0,
-              try record.attributes()["mDead"] == .flag(false),
               let field = try record.fields.unique(100),
               let member = kind.tailLayout.first(where: {
                   $0.name == (kind == .plants ? "mPlantHealth" : "mBodyHealth")
               }) else { throw SaveError.invalid("actor") }
+        let values = try record.attributes()
+        guard let actor = record.actor(from: values), actor.health > 0,
+              values["mDead"] == .flag(false) else { throw SaveError.invalid("actor") }
         guard value > 0, value <= actor.maximum else { throw SaveError.outOfRange("health") }
         try patch(value, at: field.range.lowerBound + member.offset)
     }

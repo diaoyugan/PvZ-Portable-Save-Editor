@@ -31,7 +31,32 @@ func realRoundTripExpanded(_ name: String) throws {
     try output(level.comparisonData(), "expanded-fields-" + name)
     let fields = try level.controls()
     var changes = [String: Int32]()
+    if ["game2_17.v4", "game2_20.v4", "game2_21.v4"].contains(name) {
+        let wave = try #require(fields.first { $0.property == .waveTimer })
+        #expect(throws: SaveError.self) { try level.applyLevelEdits([wave.id: 5]) }
+        changes[wave.id] = 6
+    }
     switch name {
+    case "game2_60.v4":
+        let seeds = fields.filter { $0.property == .vaseSeed }
+        let zombies = fields.filter { $0.property == .vaseZombie }
+        let sun = try #require(fields.first { $0.property == .vaseSun })
+        #expect(seeds.count == 19)
+        #expect(zombies.count == 15)
+        let first = try #require(seeds.first)
+        #expect(throws: SaveError.self) { try level.applyLevelEdits([first.id: 1, sun.id: 3]) }
+        #expect(throws: SaveError.self) { try level.applyLevelEdits([sun.id: 4]) }
+        var invalid = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        var edits = try #require(invalid["editable"] as? [String: String])
+        edits[first.id] = "1"
+        invalid["editable"] = edits
+        #expect(throws: SaveError.self) { try file.applyingJSON(JSONSerialization.data(withJSONObject: invalid)) }
+        try check(level.serialized() == raw, "vase rollback")
+        for field in seeds { changes[field.id] = 17 }
+        for field in zombies { changes[field.id] = 4 }
+        changes[sun.id] = 3
+    case "game2_30.v4":
+        #expect(!fields.contains { $0.property == .waveTimer })
     case "game2_27.v4":
         var legacy = try #require(JSONSerialization.jsonObject(with: json) as? [String: Any])
         legacy["schema"] = "SaveCore/7"
@@ -73,6 +98,9 @@ func realRoundTripExpanded(_ name: String) throws {
             changes[item.id] = 36
         }
     case "game2_70.v4":
+        let drops = fields.filter { $0.property == .pickupTime }
+        #expect(drops.count == 3)
+        for drop in drops { changes[drop.id] = 750 }
         changes[try #require(fields.first { $0.property == .bungeeWait }).id] = 65
         changes[try #require(fields.first { $0.property == .helmetHP }).id] = 90
     case "game2_17.v4":

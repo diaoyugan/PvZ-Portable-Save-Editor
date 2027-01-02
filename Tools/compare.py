@@ -167,6 +167,16 @@ def compare_expanded(directory, user, v4):
             fields = json.loads((directory / ("expanded-fields-" + path.name)).read_bytes())
             require(level_values(v4, doc) == {k: base64.b64decode(n) for k, n in fields.items()}, path.name)
             zombies = doc["sections"]["zombies"]
+            if path.name in ("game2_17.v4", "game2_20.v4", "game2_21.v4"):
+                doc["sections"]["board"]["zombie_countdown"] = 6
+            if path.name == "game2_60.v4":
+                for item in doc["sections"]["grid_items"]:
+                    if item["scary_pot_type"] == "SCARYPOT_SEED":
+                        item["seed_type"] = "SEED_SQUASH"
+                    elif item["scary_pot_type"] == "SCARYPOT_ZOMBIE":
+                        item["zombie_type"] = "ZOMBIE_PAIL"
+                    else:
+                        item["sun_count"] = 3
             if path.name == "game2_27.v4":
                 removed = (directory / "football-off.v4").read_bytes()
                 bare = v4["parse_save_file"](removed)
@@ -185,6 +195,8 @@ def compare_expanded(directory, user, v4):
                 for z in zombies:
                     z["advanced"]["phase_counter"] = 36
             elif path.name == "game2_70.v4":
+                for coin in doc["sections"]["coins"]:
+                    coin["disappear_counter"] = 0
                 for z in zombies:
                     if z["zombie_type"] == "ZOMBIE_BUNGEE":
                         z["advanced"]["phase_counter"] = 65

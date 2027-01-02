@@ -39,10 +39,10 @@ extension ObjectRecord {
         let hairIndex = football ? 16 : 39
         let definition: Int32 = football ? 29 : 21
         guard max == size || (max == size / 4 && f["mScaleZombie"] == .float(0.5)) else { return nil }
-        let attrs = try attributes()
         let equipped = hp > 0
         guard base.range.count == 136 + (football ? 25 : 42) * 84,
-              attrs["mDefinition"] == .signed(definition), attrs["mReanimationType"] == .signed(definition),
+              try animationValue("mDefinition") == .signed(definition),
+              try animationValue("mReanimationType") == .signed(definition),
               f["mHelmType"] == .signed(equipped ? type : 0),
               let hair = try track(at: hairIndex), let gear = try track(at: index),
               hair["mRenderGroup"] == .signed(equipped ? -1 : 0),
@@ -66,8 +66,8 @@ extension LevelSave {
     static func equipmentOptions(_ f: ActorAttributes, _ anim: ObjectRecord, _ add: AddActorField,
                                  current: Bool = true) throws {
         guard f["mHasHead"] == .flag(true), case .signed(let type) = f["mZombieType"],
-              case .signed(let phase) = f["mZombiePhase"], let a = try? anim.attributes(),
-              case .signed(let definition) = a["mReanimationType"] else { return }
+              case .signed(let phase) = f["mZombiePhase"],
+              case .signed(let definition) = try anim.animationValue("mReanimationType") else { return }
         if current || type != 7, let helmet = try anim.removableHelmet(f) {
             try add(.helmetEquipped, helmet.equipped ? 1 : 0, 0...1, nil)
         }
